@@ -2461,9 +2461,9 @@ func GetAutomaticTypeDirectiveNames(options *core.CompilerOptions, baseDirectory
 
 	// Walk the primary type lookup locations
 	var wildcardMatches []string
-	typeRoots, _ := options.GetEffectiveTypeRoots(baseDirectory)
+	typeRoots, fromConfig := options.GetEffectiveTypeRoots(baseDirectory)
 	if pnpApi != nil {
-		typeRoots, _ = pnpApi.AppendPnpTypeRoots(typeRoots, baseDirectory, options, false)
+		typeRoots, _ = pnpApi.AppendPnpTypeRoots(typeRoots, baseDirectory, options, fromConfig)
 	}
 	for _, root := range typeRoots {
 		if fs.DirectoryExists(root) {

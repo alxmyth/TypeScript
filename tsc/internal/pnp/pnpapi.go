@@ -510,6 +510,11 @@ func (p *PnpApi) IsInPnpModule(toFileName string, fromFileName string) bool {
 }
 
 func (p *PnpApi) AppendPnpTypeRoots(nmTypes []tspath.RootedDirectoryPath, currentDirectory tspath.RootedDirectoryPath, compilerOptions *core.CompilerOptions, nmFromConfig bool) ([]tspath.RootedDirectoryPath, bool) {
+	// Explicit typeRoots replace the default ones, as they do with the node_modules linkers.
+	if nmFromConfig {
+		return nmTypes, nmFromConfig
+	}
+
 	pnpTypes := p.GetPnpTypeRoots(compilerOptions.GetBaseDirFromOptions(currentDirectory))
 
 	if len(nmTypes) > 0 {
