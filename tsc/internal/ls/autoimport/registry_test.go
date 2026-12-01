@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/TypeScript/tsc/internal/bundled"
@@ -1418,6 +1419,26 @@ func TestPnpRegistryBuckets(t *testing.T) {
 		assert.Equal(t, root.State.Dirty(), true)
 		assert.Equal(t, root.ExportCount, 0)
 		assert.Equal(t, len(stats.NodeModulesBuckets), 2)
+	})
+
+	// The manifest spells package locations from its real folder, and the project is opened
+	// through a symlink to it.
+	t.Run("builds the bucket of a package reached through a symlink", func(t *testing.T) {
+		t.Parallel()
+		const realRoot = "/home/src/real-project"
+		files := map[string]any{pnpProjectRoot: vfstest.Symlink(realRoot)}
+		for name, content := range pnpRegistryFiles() {
+			files[realRoot+strings.TrimPrefix(name, pnpProjectRoot)] = content
+		}
+		session, _ := setupPnpSession(t, files)
+		ctx := context.Background()
+		session.DidOpenFile(ctx, indexURI, 1, "export {};\n", lsproto.LanguageKindTypeScript)
+		_, err := session.GetCurrentLanguageServiceWithAutoImports(ctx, indexURI)
+		assert.NilError(t, err)
+
+		app := bucketNamed(t, autoImportStats(t, session).NodeModulesBuckets, appDirectory)
+		assert.DeepEqual(t, sortedNames(app.PackageNames), []string{"dep-a", "lib"})
+		assert.Equal(t, app.ExportCount, 2)
 	})
 
 	t.Run("rebuilds after the manifest changes", func(t *testing.T) {

@@ -673,9 +673,12 @@ func (b *registryBuilder) updateBucketAndDirectoryExistence(change RegistryChang
 	// the bucket of a PnP package.
 	directoryBuckets := func(dirName tspath.RootedDirectoryPath) (hasNodeModules bool, pnpPackage bool) {
 		if pnpApi != nil {
-			if packageDirectory := pnpApi.FindPackageDirectory(dirName.AsString()); packageDirectory != "" {
-				// PnP resolves imports from the directories it manages without node_modules.
-				return false, packageDirectory == dirName.AsString()
+			if locator := pnpApi.FindLocator(dirName.AsString()); locator != nil {
+				// PnP resolves imports from the directories it manages without node_modules. A
+				// package's location is where its locator starts; comparing locators rather than
+				// paths accepts a project opened through a symlink or in another letter case.
+				parent := pnpApi.FindLocator(tspath.GetDirectoryPath(dirName.AsString()))
+				return false, parent == nil || *parent != *locator
 			}
 		}
 		return b.host.FS().DirectoryExists(dirName.ResolveDirectory("node_modules")), false
