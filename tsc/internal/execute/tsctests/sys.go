@@ -94,7 +94,8 @@ func (t *TestClock) SinceStart() time.Duration {
 
 func NewTscSystem(files FileMap, caseSensitivity tspath.CaseSensitivity, cwd tspath.RootedDirectoryPath) *TestSys {
 	clock := &TestClock{start: time.Now()}
-	var fs vfs.FS = vfstest.FromMapWithClock(files, caseSensitivity, clock)
+	diskFS := vfstest.FromMapWithClock(files, caseSensitivity, clock)
+	fs := diskFS
 
 	pnpApi := pnp.InitPnpApi(fs, cwd.AsString())
 	if pnpApi != nil {
@@ -105,6 +106,7 @@ func NewTscSystem(files FileMap, caseSensitivity tspath.CaseSensitivity, cwd tsp
 		fs: &testFs{
 			FS: fs,
 		},
+		diskFS:      diskFS,
 		cwd:         cwd,
 		pnpApi:      pnpApi,
 		outputIsTTY: true,
@@ -155,11 +157,11 @@ func newTestSys(tscInput *tscInput, forIncrementalCorrectness bool) *TestSys {
 	sys.forIncrementalCorrectness = forIncrementalCorrectness
 	sys.mockWatchBackend = NewMockWatchBackend()
 	sys.mockWatchBackend.DirectoryExists = func(path tspath.RootedDirectoryPath) bool {
-		return sys.fs.FS.DirectoryExists(path)
+		return sys.diskFS.DirectoryExists(path)
 	}
 	sys.mockWatchBackend.CaseSensitivity = caseSensitivity
 	sys.fsDiffer = &fsbaselineutil.FSDiffer{
-		FS:           sys.fs.FS.(iovfs.FsWithSys),
+		FS:           sys.diskFS.(iovfs.FsWithSys),
 		DefaultLibs:  func() *collections.SyncSet[tspath.RootedPath] { return sys.fs.defaultLibs },
 		WrittenFiles: &sys.fs.writtenFiles,
 	}
@@ -184,7 +186,10 @@ type TestSys struct {
 	forIncrementalCorrectness bool
 	mockWatchBackend          *MockWatchBackend
 
-	fs                 *testFs
+	fs *testFs
+	// diskFS is the file system as the OS sees it. Under Yarn PnP, fs serves archive contents and __virtual__
+	// folders on top of it, which the watch backend, like the OS, cannot watch, and which baselines don't diff.
+	diskFS             vfs.FS
 	defaultLibraryPath tspath.RootedDirectoryPath
 	cwd                tspath.RootedDirectoryPath
 	env                map[string]string

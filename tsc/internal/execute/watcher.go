@@ -115,6 +115,7 @@ func createWatcher(
 ) *Watcher {
 	caseSensitivity := sys.FS().CaseSensitivity()
 	wm := watchmanager.NewWatchManager(sys.Writer(), sys.FS().DirectoryExists, caseSensitivity)
+	wm.Pnp = sys.PnpApi() != nil
 	if t, ok := testing.(watchmanager.CommandLineTestingWithWatchBackend); ok {
 		wm.SetBackend(t.WatchBackend())
 	}
@@ -568,8 +569,7 @@ func (w *Watcher) doBuild(ctx context.Context) error {
 	seenSlice := tfs.SeenFiles.ToSlice()
 	w.seenFiles = collections.NewSetWithSizeHint[tspath.PathKey](len(seenSlice))
 	w.seenDirectories.Clear()
-	for _, p := range seenSlice {
-		path := caseSensitivity.PathKey(p)
+	addSeen := func(path tspath.PathKey) {
 		w.seenFiles.Add(path)
 		for dir := path.Parent(); ; dir = dir.Parent() {
 			if !w.seenDirectories.AddIfAbsent(dir) {
@@ -606,6 +606,15 @@ func (w *Watcher) doBuild(ctx context.Context) error {
 		w.reportWatchStatus(ast.NewCompilerDiagnostic(diagnostics.Found_1_error_Watching_for_file_changes))
 	} else {
 		w.reportWatchStatus(ast.NewCompilerDiagnostic(diagnostics.Found_0_errors_Watching_for_file_changes, errorCount))
+	}
+	for _, p := range seenSlice {
+		addSeen(caseSensitivity.PathKey(p))
+		// Events name the file on disk, not the __virtual__ path through which the program reached it.
+		if w.wm.Pnp {
+			if physical, mutable := watchmanager.PhysicalPath(p); mutable && physical != p {
+				addSeen(caseSensitivity.PathKey(physical))
+			}
+		}
 	}
 
 	if w.testing != nil {

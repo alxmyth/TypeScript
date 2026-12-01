@@ -42,6 +42,10 @@ type WatchManager struct {
 	// DebugLog receives verbose watch diagnostics when non-nil
 	DebugLog io.Writer
 
+	// Pnp is set when Yarn PnP serves archive contents and __virtual__ folders as directories. The OS cannot watch
+	// them, so watches go to their physical paths instead (see PhysicalPath).
+	Pnp bool
+
 	warnWriter io.Writer
 	dirExists  func(tspath.RootedDirectoryPath) bool
 
@@ -205,6 +209,16 @@ func (wm *WatchManager) ResolveDesiredDirs(desiredDirs map[tspath.RootedDirector
 				fmt.Fprintf(wm.DebugLog, "[watch] not a disk path: %s\n", dir)
 			}
 			continue
+		}
+		if wm.Pnp {
+			physical, mutable := PhysicalPath(dir.AsPath())
+			if !mutable {
+				if wm.DebugLog != nil {
+					fmt.Fprintf(wm.DebugLog, "[watch] not watching archive contents: %s\n", dir)
+				}
+				continue
+			}
+			dir = tspath.RootedDirectoryPathFromPath(physical)
 		}
 		watchDir := dir
 		watchRecursive := recursive

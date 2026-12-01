@@ -686,7 +686,11 @@ func (o *Orchestrator) checkTasksForEventChanges(changedPaths map[tspath.RootedP
 			if bi != nil && bi.buildInfo != nil {
 				buildInfoDir := bi.fileName.Directory()
 				for _, fileName := range bi.buildInfo.FileNames {
-					fp := o.caseSensitivity.PathKey(tspath.RootedPath(incremental.ResolveBuildInfoFileName(fileName, buildInfoDir, o.host.DefaultLibraryPath())))
+					inputPath, mutable := o.physicalPath(incremental.ResolveBuildInfoFileName(fileName, buildInfoDir, o.host.DefaultLibraryPath()).AsPath())
+					if !mutable {
+						continue
+					}
+					fp := o.caseSensitivity.PathKey(inputPath)
 					if roots.Has(fp) {
 						continue
 					}
@@ -749,8 +753,19 @@ func (o *Orchestrator) checkTasksForEventChanges(changedPaths map[tspath.RootedP
 	}
 }
 
+// physicalPath returns the path at which events report changes to path, and whether anything there can change. Outside
+// Yarn PnP, the only source of __virtual__ paths and archive contents, it returns any path unchanged.
+func (o *Orchestrator) physicalPath(path tspath.RootedPath) (physical tspath.RootedPath, mutable bool) {
+	if !o.wm.Pnp {
+		return path, true
+	}
+	return watchmanager.PhysicalPath(path)
+}
+
 func (o *Orchestrator) packageJsonLookupChanged(packageJson tspath.RootedFilePath, changedPaths map[tspath.PathKey]fswatch.EventKind) bool {
-	packageJsonPath := o.caseSensitivity.PathKey(tspath.RootedPath(packageJson))
+	// A package.json inside an archive never changes, but deleting the whole archive still counts.
+	path, _ := o.physicalPath(packageJson.AsPath())
+	packageJsonPath := o.caseSensitivity.PathKey(path)
 	if _, changed := changedPaths[packageJsonPath]; changed {
 		return true
 	}
@@ -1094,6 +1109,7 @@ func NewOrchestrator(opts Options) *Orchestrator {
 	currentDirectory := opts.Sys.GetCurrentDirectory()
 	caseSensitivity := opts.Sys.FS().CaseSensitivity()
 	wm := watchmanager.NewWatchManager(opts.Sys.Writer(), opts.Sys.FS().DirectoryExists, caseSensitivity)
+	wm.Pnp = opts.Sys.PnpApi() != nil
 	orchestrator := &Orchestrator{
 		opts:             opts,
 		currentDirectory: currentDirectory,
