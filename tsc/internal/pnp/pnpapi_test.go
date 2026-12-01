@@ -3,6 +3,7 @@ package pnp
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/microsoft/TypeScript/tsc/internal/json"
@@ -144,6 +145,96 @@ func TestResolveToUnqualifiedNormalizesPackageLocation(t *testing.T) {
 				t.Fatalf("expected %q to resolve to %q, got %q", tc.specifier, tc.expected, resolved)
 			}
 		})
+	}
+}
+
+func TestFindLocatorMergesSharedLocationsLikeYarn(t *testing.T) {
+	t.Parallel()
+
+	manifest, err := parseManifestFromData(`{
+		"dependencyTreeRoots": [{"name": "root", "reference": "workspace:."}],
+		"enableTopLevelFallback": false,
+		"fallbackPool": [],
+		"fallbackExclusionList": [],
+		"packageRegistryData": [
+			[null, [[null, {"packageLocation": "./", "packageDependencies": [], "linkType": "SOFT"}]]],
+			["root", [["workspace:.", {"packageLocation": "./", "packageDependencies": [], "linkType": "SOFT"}]]],
+			["kept", [["npm:1.0.0", {"packageLocation": "./kept/", "linkType": "HARD"}]]],
+			["kept-discarded", [["npm:1.0.0", {"packageLocation": "./kept/", "linkType": "HARD", "discardFromLookup": true}]]],
+			["replaced-discarded", [["npm:1.0.0", {"packageLocation": "./replaced/", "linkType": "HARD", "discardFromLookup": true}]]],
+			["replaced", [["npm:1.0.0", {"packageLocation": "./replaced/", "linkType": "HARD"}]]],
+			["discarded-a", [["npm:1.0.0", {"packageLocation": "./discarded/", "linkType": "HARD", "discardFromLookup": true}]]],
+			["discarded-b", [["npm:1.0.0", {"packageLocation": "./discarded/", "linkType": "HARD", "discardFromLookup": true}]]]
+		]
+	}`, "/project")
+	if err != nil {
+		t.Fatalf("failed to initialize PnP manifest: %v", err)
+	}
+	pnpApi := &PnpApi{manifest: manifest}
+
+	// A location belongs to its first package unless a later one is not discarded from
+	// lookups, and is skipped only when all its packages are discarded.
+	for path, expected := range map[string]string{
+		"/project/src/index.ts":       "root",
+		"/project/kept/index.js":      "kept",
+		"/project/replaced/index.js":  "replaced",
+		"/project/discarded/index.js": "root",
+	} {
+		if locator, _ := pnpApi.FindLocator(path); locator == nil || locator.Name != expected {
+			t.Errorf("FindLocator(%q): expected %s, got %v", path, expected, locator)
+		}
+	}
+}
+
+func TestResolveViaFallbackLikeYarn(t *testing.T) {
+	t.Parallel()
+
+	newApi := func(enableTopLevelFallback bool) *PnpApi {
+		manifest, err := parseManifestFromData(`{
+			"dependencyTreeRoots": [{"name": "app", "reference": "workspace:packages/app"}],
+			"enableTopLevelFallback": `+strconv.FormatBool(enableTopLevelFallback)+`,
+			"fallbackPool": [["pooled", "npm:1.0.0"]],
+			"fallbackExclusionList": [["excluded", ["npm:1.0.0"]]],
+			"packageRegistryData": [
+				[null, [[null, {"packageLocation": "./", "packageDependencies": [["top", "npm:1.0.0"]], "linkType": "SOFT"}]]],
+				["app", [["workspace:packages/app", {
+					"packageLocation": "./packages/app/",
+					"packageDependencies": [["plugin", "npm:1.0.0"], ["excluded", "npm:1.0.0"]],
+					"linkType": "SOFT"
+				}]]],
+				["plugin", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/plugin/", "linkType": "HARD"}]]],
+				["excluded", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/excluded/", "linkType": "HARD"}]]],
+				["top", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/top/", "linkType": "HARD"}]]],
+				["pooled", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/pooled/", "linkType": "HARD"}]]]
+			]
+		}`, "/project")
+		if err != nil {
+			t.Fatalf("failed to initialize PnP manifest: %v", err)
+		}
+		return &PnpApi{manifest: manifest}
+	}
+
+	const plugin = "/project/.yarn/cache/plugin/index.js"
+	const excluded = "/project/.yarn/cache/excluded/index.js"
+	const script = "/project/scripts/build.js" // owned by the top-level package
+	for _, tc := range []struct {
+		enableTopLevelFallback bool
+		specifier, issuer      string
+		expected               string // "" for an error
+	}{
+		// The top-level dependencies come first, then the pool.
+		{true, "top", plugin, "/project/.yarn/cache/top"},
+		{true, "pooled", plugin, "/project/.yarn/cache/pooled"},
+		// Packages in the exclusion list, and the top-level package, use no fallbacks.
+		{true, "pooled", excluded, ""},
+		{true, "pooled", script, ""},
+		{false, "top", plugin, ""},
+		{false, "pooled", plugin, ""},
+	} {
+		resolved, resolveErr := newApi(tc.enableTopLevelFallback).ResolveToUnqualified(tc.specifier, tc.issuer)
+		if resolved != tc.expected || (resolveErr != nil) != (tc.expected == "") {
+			t.Errorf("%q from %s (enableTopLevelFallback: %v): expected %q, got %q, %v", tc.specifier, tc.issuer, tc.enableTopLevelFallback, tc.expected, resolved, resolveErr)
+		}
 	}
 }
 

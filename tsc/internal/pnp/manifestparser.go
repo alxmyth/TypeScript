@@ -52,21 +52,10 @@ type Locator struct {
 	Reference string `json:"reference"`
 }
 
-type FallbackExclusion struct {
-	Name    string   `json:"name"`
-	Entries []string `json:"entries"`
-}
-
-type PackageTrieData struct {
-	ident     string
-	reference string
-	info      *PackageInfo
-}
-
-type PackageRegistryTrie struct {
-	pathSegment          string
-	childrenPathSegments map[string]*PackageRegistryTrie
-	packageData          *PackageTrieData
+// packageLocator is the package that owns the paths below a package location.
+type packageLocator struct {
+	locator           Locator
+	discardFromLookup bool
 }
 
 type PnpManifestData struct {
@@ -75,14 +64,15 @@ type PnpManifestData struct {
 	ignorePatternData      *regexp.Regexp
 	enableTopLevelFallback bool
 
-	fallbackPool         []PackageDependency
-	fallbackExclusionMap map[string]*FallbackExclusion
+	fallbackPool       map[string]*PackageDependency
+	fallbackExclusions map[Locator]struct{}
 
-	dependencyTreeRoots []Locator
+	dependencyTreeRootSet map[Locator]struct{}
 
-	// Nested maps for package registry (ident -> reference -> PackageInfo)
-	packageRegistryMap  map[string]map[string]*PackageInfo
-	packageRegistryTrie *PackageRegistryTrie
+	packageRegistry map[Locator]*PackageInfo
+	// packageLocators maps each package location, written as in the manifest ("./path/"),
+	// to the package that owns the paths below it.
+	packageLocators map[string]*packageLocator
 }
 
 func parseManifestFromPath(fs vfs.FS, manifestDir string) (*PnpManifestData, error) {
@@ -143,15 +133,22 @@ func parseManifestFromData(pnpDataString string, manifestDir string) (*PnpManife
 
 // TODO add error handling for corrupted data
 func parsePnpManifest(rawData map[string]any, manifestDir string) (*PnpManifestData, error) {
-	data := &PnpManifestData{dirPath: manifestDir}
+	data := &PnpManifestData{
+		dirPath:               manifestDir,
+		fallbackPool:          make(map[string]*PackageDependency),
+		fallbackExclusions:    make(map[Locator]struct{}),
+		dependencyTreeRootSet: make(map[Locator]struct{}),
+		packageRegistry:       make(map[Locator]*PackageInfo),
+		packageLocators:       make(map[string]*packageLocator),
+	}
 
 	if roots, ok := rawData["dependencyTreeRoots"].([]any); ok {
 		for _, root := range roots {
 			if rootMap, ok := root.(map[string]any); ok {
-				data.dependencyTreeRoots = append(data.dependencyTreeRoots, Locator{
+				data.dependencyTreeRootSet[Locator{
 					Name:      getField(rootMap, "name", parseString),
 					Reference: getField(rootMap, "reference", parseString),
-				})
+				}] = struct{}{}
 			}
 		}
 	}
@@ -167,34 +164,25 @@ func parsePnpManifest(rawData map[string]any, manifestDir string) (*PnpManifestD
 
 	data.enableTopLevelFallback = getField(rawData, "enableTopLevelFallback", parseBool)
 
-	data.fallbackPool = getField(rawData, "fallbackPool", parsePackageDependencies)
-
-	data.fallbackExclusionMap = make(map[string]*FallbackExclusion)
+	for _, dependency := range getField(rawData, "fallbackPool", parsePackageDependencies) {
+		data.fallbackPool[dependency.Ident] = &dependency
+	}
 
 	if exclusions, ok := rawData["fallbackExclusionList"].([]any); ok {
 		for _, exclusion := range exclusions {
 			if exclusionArr, ok := exclusion.([]any); ok && len(exclusionArr) == 2 {
 				name := parseString(exclusionArr[0])
-				entries := parseStringArray(exclusionArr[1])
-				exclusionEntry := &FallbackExclusion{
-					Name:    name,
-					Entries: entries,
+				for _, reference := range parseStringArray(exclusionArr[1]) {
+					data.fallbackExclusions[Locator{Name: name, Reference: reference}] = struct{}{}
 				}
-				data.fallbackExclusionMap[exclusionEntry.Name] = exclusionEntry
 			}
 		}
 	}
-
-	data.packageRegistryMap = make(map[string]map[string]*PackageInfo)
 
 	if registryData, ok := rawData["packageRegistryData"].([]any); ok {
 		for _, entry := range registryData {
 			if entryArr, ok := entry.([]any); ok && len(entryArr) == 2 {
 				ident := parseString(entryArr[0])
-
-				if data.packageRegistryMap[ident] == nil {
-					data.packageRegistryMap[ident] = make(map[string]*PackageInfo)
-				}
 
 				if versions, ok := entryArr[1].([]any); ok {
 					for _, version := range versions {
@@ -210,8 +198,7 @@ func parsePnpManifest(rawData map[string]any, manifestDir string) (*PnpManifestD
 									PackagePeers:        getField(infoMap, "packagePeers", parseStringArray),
 								}
 
-								data.packageRegistryMap[ident][reference] = packageInfo
-								data.addPackageToTrie(ident, reference, packageInfo)
+								data.addPackage(Locator{Name: ident, Reference: reference}, packageInfo)
 							}
 						}
 					}
@@ -223,39 +210,21 @@ func parsePnpManifest(rawData map[string]any, manifestDir string) (*PnpManifestD
 	return data, nil
 }
 
-func (data *PnpManifestData) addPackageToTrie(ident string, reference string, packageInfo *PackageInfo) {
-	if data.packageRegistryTrie == nil {
-		data.packageRegistryTrie = &PackageRegistryTrie{
-			pathSegment:          "",
-			childrenPathSegments: make(map[string]*PackageRegistryTrie),
-			packageData:          nil,
-		}
+// addPackage registers a package, and its location the way Yarn does: a location belongs to
+// its first package unless a later one is not discarded from lookups, and it is discarded
+// from lookups only if all its packages are.
+func (data *PnpManifestData) addPackage(locator Locator, info *PackageInfo) {
+	data.packageRegistry[locator] = info
+	location := info.PackageLocation
+	entry := data.packageLocators[location]
+	if entry == nil {
+		data.packageLocators[location] = &packageLocator{locator: locator, discardFromLookup: info.DiscardFromLookup}
+		return
 	}
-
-	packageData := &PackageTrieData{
-		ident:     ident,
-		reference: reference,
-		info:      packageInfo,
+	entry.discardFromLookup = entry.discardFromLookup && info.DiscardFromLookup
+	if !info.DiscardFromLookup {
+		entry.locator = locator
 	}
-
-	packagePath := tspath.RemoveTrailingDirectorySeparator(packageInfo.PackageLocation)
-	packagePathSegments := strings.Split(packagePath, "/")
-
-	currentTrie := data.packageRegistryTrie
-
-	for _, segment := range packagePathSegments {
-		if currentTrie.childrenPathSegments[segment] == nil {
-			currentTrie.childrenPathSegments[segment] = &PackageRegistryTrie{
-				pathSegment:          segment,
-				childrenPathSegments: make(map[string]*PackageRegistryTrie),
-				packageData:          nil,
-			}
-		}
-
-		currentTrie = currentTrie.childrenPathSegments[segment]
-	}
-
-	currentTrie.packageData = packageData
 }
 
 // Helper functions for parsing JSON values - following patterns from tsoptions.parseString, etc.

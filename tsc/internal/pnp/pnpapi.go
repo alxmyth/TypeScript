@@ -10,7 +10,6 @@ package pnp
  */
 import (
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/core"
@@ -30,7 +29,17 @@ func isNodeJSBuiltin(name string) bool {
 }
 
 func isDependencyTreeRoot(m *PnpManifestData, loc *Locator) bool {
-	return slices.Contains(m.dependencyTreeRoots, *loc)
+	_, ok := m.dependencyTreeRootSet[*loc]
+	return ok
+}
+
+func findDependency(dependencies []PackageDependency, ident string) *PackageDependency {
+	for i := range dependencies {
+		if dependencies[i].Ident == ident {
+			return &dependencies[i]
+		}
+	}
+	return nil
 }
 
 func viaSuffix(specifier string, ident string) string {
@@ -99,30 +108,13 @@ func (p *PnpApi) ResolveToUnqualified(specifier string, parentPath string) (stri
 	}
 
 	parentPkg := p.GetPackage(parentLocator)
+	referenceOrAlias := findDependency(parentPkg.PackageDependencies, ident)
 
-	var referenceOrAlias *PackageDependency
-	for _, dep := range parentPkg.PackageDependencies {
-		if dep.Ident == ident {
-			referenceOrAlias = &dep
-			break
-		}
-	}
-
-	// If not found, try fallback if enabled
-	if referenceOrAlias == nil {
-		if p.manifest.enableTopLevelFallback {
-			excluded := false
-			if exclusion, ok := p.manifest.fallbackExclusionMap[parentLocator.Name]; ok {
-				if slices.Contains(exclusion.Entries, parentLocator.Reference) {
-					excluded = true
-				}
-			}
-			if !excluded {
-				fallback := p.ResolveViaFallback(ident)
-				if fallback != nil {
-					referenceOrAlias = fallback
-				}
-			}
+	// If not found, try fallback if enabled. Like Yarn, the top-level package and the packages
+	// excluded from the fallbacks do not use them.
+	if referenceOrAlias == nil && p.manifest.enableTopLevelFallback && parentLocator.Name != "" {
+		if _, excluded := p.manifest.fallbackExclusions[*parentLocator]; !excluded {
+			referenceOrAlias = p.ResolveViaFallback(ident)
 		}
 	}
 
@@ -187,8 +179,7 @@ func (p *PnpApi) findClosestPnpManifest() (*PnpManifestData, error) {
 }
 
 func (p *PnpApi) GetPackage(locator *Locator) *PackageInfo {
-	packageRegistryMap := p.manifest.packageRegistryMap
-	packageInfo, ok := packageRegistryMap[locator.Name][locator.Reference]
+	packageInfo, ok := p.manifest.packageRegistry[*locator]
 	if !ok {
 		panic(locator.Name + " should have an entry in the package registry")
 	}
@@ -218,57 +209,39 @@ func (p *PnpApi) FindLocator(parentPath string) (*Locator, *PnpError) {
 
 	relativePath := tspath.GetRelativePathFromDirectory(p.manifest.dirPath, parentPath, tspath.CaseSensitive)
 
-	var relativePathWithDot string
-	if strings.HasPrefix(relativePath, "../") {
-		relativePathWithDot = relativePath
-	} else {
-		relativePathWithDot = "./" + relativePath
+	// Like Yarn, look the path up among the package locations, written "./path/" or
+	// "../path/", and then each of its parent directories.
+	location := relativePath
+	if !isOutsideProject(relativePath) {
+		location = "./" + relativePath
 	}
-
-	var bestLength int
-	var bestLocator *Locator
-	pathSegments := strings.Split(relativePathWithDot, "/")
-	currentTrie := p.manifest.packageRegistryTrie
-
-	// Go down the trie, looking for the latest defined packageInfo that matches the path
-	for index, segment := range pathSegments {
-		currentTrie = currentTrie.childrenPathSegments[segment]
-
-		if currentTrie == nil || currentTrie.childrenPathSegments == nil {
-			break
+	location = tspath.EnsureTrailingDirectorySeparator(location)
+	for {
+		if entry := p.manifest.packageLocators[location]; entry != nil && !entry.discardFromLookup {
+			return &entry.locator, nil
 		}
-
-		if currentTrie.packageData != nil && !currentTrie.packageData.info.DiscardFromLookup && index >= bestLength {
-			bestLength = index
-			bestLocator = &Locator{Name: currentTrie.packageData.ident, Reference: currentTrie.packageData.reference}
+		parent := strings.LastIndexByte(location[:len(location)-1], '/')
+		if parent < 0 {
+			return nil, &PnpError{Message: diagnostics.X_no_package_found_for_path_0, Args: []any{relativePath}}
 		}
+		location = location[:parent+1]
 	}
+}
 
-	if bestLocator == nil {
-		return nil, &PnpError{Message: diagnostics.X_no_package_found_for_path_0, Args: []any{relativePath}}
-	}
-
-	return bestLocator, nil
+func isOutsideProject(relativePath string) bool {
+	return relativePath == ".." || strings.HasPrefix(relativePath, "../") || tspath.IsRootedDiskPath(relativePath)
 }
 
 func (p *PnpApi) ResolveViaFallback(name string) *PackageDependency {
-	topLevelPkg := p.GetPackage(&Locator{Name: "", Reference: ""})
+	topLevelPkg := p.manifest.packageRegistry[Locator{Name: "", Reference: ""}]
 
 	if topLevelPkg != nil {
-		for _, dep := range topLevelPkg.PackageDependencies {
-			if dep.Ident == name {
-				return &dep
-			}
+		if dep := findDependency(topLevelPkg.PackageDependencies, name); dep != nil {
+			return dep
 		}
 	}
 
-	for _, dep := range p.manifest.fallbackPool {
-		if dep.Ident == name {
-			return &dep
-		}
-	}
-
-	return nil
+	return p.manifest.fallbackPool[name]
 }
 
 func (p *PnpApi) ParseBareIdentifier(specifier string) (ident string, modulePath string, err *PnpError) {
