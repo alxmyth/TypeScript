@@ -134,11 +134,11 @@ func TestPnpVfs_ErrorHandling(t *testing.T) {
 func TestPnpVfs_CaseSensitivity(t *testing.T) {
 	t.Parallel()
 
+	// Paths outside archives, the project's own files among them, are the host's.
 	sensitiveFS := From(vfstest.FromMap(map[string]string{}, tspath.CaseSensitive))
 	assert.Equal(t, sensitiveFS.CaseSensitivity(), tspath.CaseSensitive)
 	insensitiveFS := From(vfstest.FromMap(map[string]string{}, tspath.CaseInsensitive))
-	// pnpvfs is always case sensitive
-	assert.Equal(t, insensitiveFS.CaseSensitivity(), tspath.CaseSensitive)
+	assert.Equal(t, insensitiveFS.CaseSensitivity(), tspath.CaseInsensitive)
 }
 
 func TestPnpVfs_FallbackToRegularFiles(t *testing.T) {

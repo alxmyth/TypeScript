@@ -86,9 +86,11 @@ func (pnpFS *pnpFS) Stat(path tspath.RootedPath) vfs.FileInfo {
 	return fs.Stat(tspath.RootedPathFromNormalized(formattedPath))
 }
 
+// CaseSensitivity is the host's, which owns every path outside the archives: the project's
+// files, and the archives themselves, which Yarn too opens under any casing of their path
+// that the host accepts. Entries inside an archive still match exactly, as in Yarn's ZipFS.
 func (pnpFS *pnpFS) CaseSensitivity() tspath.CaseSensitivity {
-	// pnp fs is always case sensitive
-	return tspath.CaseSensitive
+	return pnpFS.fs.CaseSensitivity()
 }
 
 func (pnpFS *pnpFS) WriteFile(path tspath.RootedFilePath, data string) error {
