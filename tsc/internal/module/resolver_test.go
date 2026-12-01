@@ -1496,6 +1496,62 @@ func TestResolvePnpLodashSubmodulesHaveDistinctPackageIds(t *testing.T) {
 	}
 }
 
+// Yarn only answers for paths its manifest owns; Yarn's TypeScript integration resolves
+// everything else (files outside the project, including those directly in its parent
+// directory) through node_modules.
+func TestResolvePnpUsesNodeModulesOutsideProject(t *testing.T) {
+	t.Parallel()
+
+	fs := vfstest.FromMap(map[string]string{
+		"/work/repo/.pnp.cjs": "",
+		"/work/repo/.pnp.data.json": `{
+			"dependencyTreeRoots": [{"name": "root", "reference": "workspace:."}],
+			"enableTopLevelFallback": false,
+			"fallbackPool": [],
+			"fallbackExclusionList": [],
+			"packageRegistryData": [
+				[null, [[null, {"packageLocation": "./", "packageDependencies": [["dep", "npm:1.0.0"]], "linkType": "SOFT"}]]],
+				["root", [["workspace:.", {"packageLocation": "./", "packageDependencies": [["dep", "npm:1.0.0"]], "linkType": "SOFT"}]]],
+				["dep", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/dep/node_modules/dep/", "packageDependencies": [], "linkType": "HARD"}]]]
+			]
+		}`,
+		"/work/repo/.yarn/cache/dep/node_modules/dep/package.json": `{"name":"dep","version":"1.0.0","types":"index.d.ts"}`,
+		"/work/repo/.yarn/cache/dep/node_modules/dep/index.d.ts":   "export declare const fromPnp: true;",
+		"/work/repo/src/file.ts":                                   "",
+		"/work/node_modules/other/package.json":                    `{"name":"other","version":"1.0.0","types":"index.d.ts"}`,
+		"/work/node_modules/other/index.d.ts":                      "export declare const fromNodeModules: true;",
+		"/work/file.ts":                                            "",
+		"/work/sibling/file.ts":                                    "",
+	}, tspath.CaseSensitive)
+	pnpApi := pnp.InitPnpApi(fs, "/work/repo")
+	if pnpApi == nil {
+		t.Fatal("failed to initialize PnP API")
+	}
+	resolver := NewResolver(ResolverOptions{
+		Host: &resolutionTestInputs{fs: fs, cwd: "/work/repo", pnpApi: pnpApi},
+		CompilerOptions: &core.CompilerOptions{
+			ModuleResolution: core.ModuleResolutionKindBundler,
+			Module:           core.ModuleKindESNext,
+			Target:           core.ScriptTargetESNext,
+		},
+	})
+
+	for _, tc := range []struct {
+		name, containingFile, expected string
+	}{
+		{"dep", "/work/repo/src/file.ts", "/work/repo/.yarn/cache/dep/node_modules/dep/index.d.ts"},
+		{"other", "/work/repo/src/file.ts", ""},
+		{"other", "/work/file.ts", "/work/node_modules/other/index.d.ts"},
+		{"other", "/work/sibling/file.ts", "/work/node_modules/other/index.d.ts"},
+		{"dep", "/work/sibling/file.ts", ""},
+	} {
+		resolved, _, _ := resolver.ResolveModuleName(tc.name, tspath.RootedFilePath(tc.containingFile), core.ModuleKindESNext, nil)
+		if resolved.ResolvedFileName.AsString() != tc.expected {
+			t.Errorf("%q from %s: expected %q, got %q", tc.name, tc.containingFile, tc.expected, resolved.ResolvedFileName)
+		}
+	}
+}
+
 // blockingFS wraps a vfs.FS and forces FileExists calls for `targetPath` to
 // block on `gate` until released. Each caller sends on `arrived` when it
 // reaches the gate. This is used to deterministically reproduce the

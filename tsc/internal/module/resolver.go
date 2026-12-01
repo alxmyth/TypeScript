@@ -1227,7 +1227,7 @@ func (r *resolutionState) loadModuleFromNearestNodeModulesDirectory(typesScopeOn
 }
 
 func (r *resolutionState) loadModuleFromNearestNodeModulesDirectoryWorker(ext extensions, mode core.ResolutionMode, typesScopeOnly bool) *resolved {
-	if pnpApi := r.resolver.pnpApi; pnpApi != nil && !pnpApi.IsPathIgnored(r.containingDirectory.AsString()) {
+	if pnpApi := r.resolver.pnpApi; pnpApi != nil && pnpApi.IsPathManaged(r.containingDirectory.AsString()) {
 		return r.loadModuleFromImmediateNodeModulesDirectoryPnP(ext, r.containingDirectory, typesScopeOnly)
 	}
 
@@ -2145,7 +2145,7 @@ func (r *resolutionState) readPackageJsonPeerDependencies(packageJsonInfo *packa
 	pnpApi := r.resolver.pnpApi
 	for _, name := range names {
 		var peerDependencyDirectory tspath.RootedDirectoryPath
-		if pnpApi != nil && !pnpApi.IsPathIgnored(packageDirectory.AsString()) {
+		if pnpApi != nil && pnpApi.IsPathManaged(packageDirectory.AsString()) {
 			peerDependencyPath, err := pnpApi.ResolveToUnqualified(name, packageDirectory.AsString())
 			if err != nil {
 				if r.tracer != nil {

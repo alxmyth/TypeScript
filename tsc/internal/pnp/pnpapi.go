@@ -212,17 +212,6 @@ func (p *PnpApi) GetPackage(locator *Locator) *PackageInfo {
 	return packageInfo
 }
 
-// IsPathIgnored reports whether path is covered by the manifest's
-// ignorePatternData, i.e. it is not managed by PnP and should resolve through the
-// classic algorithm.
-func (p *PnpApi) IsPathIgnored(path string) bool {
-	if p.data() == nil || p.manifest.ignorePatternData == nil || path == "" {
-		return false
-	}
-	relativePath, ok := p.manifest.relativePath(path)
-	return ok && p.manifest.isRelativePathIgnored(relativePath)
-}
-
 // IsPathManaged reports whether modules imported from path resolve through PnP. Paths
 // covered by ignorePatternData, and paths outside the project that no package owns,
 // resolve through the classic node_modules algorithm instead.
