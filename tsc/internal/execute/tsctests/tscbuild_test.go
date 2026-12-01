@@ -5588,3 +5588,113 @@ func TestBuildProjectReferenceRedirectWithMultipleSubProjects(t *testing.T) {
 		test.run(t, "projectReferenceRedirect")
 	}
 }
+
+// pnpVirtualWorkspaceFiles is a Yarn PnP monorepo whose app references @scope/lib, a workspace
+// in packages/the-lib with a peer dependency, and reaches it by name through the virtual
+// instance Yarn made for that peer dependency. The package's main is its source, which a build
+// replaces with the referenced project's output.
+func pnpVirtualWorkspaceFiles() FileMap {
+	return FileMap{
+		"/home/src/workspaces/solution/.pnp.cjs": "module.exports = {};",
+		"/home/src/workspaces/solution/.pnp.data.json": stringtestutil.Dedent(`
+			{
+				"dependencyTreeRoots": [
+					{"name": "solution", "reference": "workspace:."},
+					{"name": "app", "reference": "workspace:packages/app"},
+					{"name": "@scope/lib", "reference": "workspace:packages/the-lib"},
+					{"name": "@scope/peer", "reference": "workspace:packages/peer"}
+				],
+				"ignorePatternData": null,
+				"enableTopLevelFallback": false,
+				"fallbackPool": [],
+				"fallbackExclusionList": [],
+				"packageRegistryData": [
+					["solution", [["workspace:.", {"packageLocation": "./", "packageDependencies": [["solution", "workspace:."]], "linkType": "SOFT"}]]],
+					["app", [["workspace:packages/app", {
+						"packageLocation": "./packages/app/",
+						"packageDependencies": [["@scope/lib", "virtual:2f1e#workspace:packages/the-lib"], ["@scope/peer", "workspace:packages/peer"], ["app", "workspace:packages/app"]],
+						"linkType": "SOFT"
+					}]]],
+					["@scope/lib", [
+						["virtual:2f1e#workspace:packages/the-lib", {
+							"packageLocation": "./.yarn/__virtual__/@scope-lib-virtual-2f1e/1/packages/the-lib/",
+							"packageDependencies": [["@scope/lib", "virtual:2f1e#workspace:packages/the-lib"], ["@scope/peer", "workspace:packages/peer"]],
+							"packagePeers": ["@scope/peer"],
+							"linkType": "SOFT"
+						}],
+						["workspace:packages/the-lib", {
+							"packageLocation": "./packages/the-lib/",
+							"packageDependencies": [["@scope/lib", "workspace:packages/the-lib"], ["@scope/peer", "workspace:packages/peer"]],
+							"linkType": "SOFT"
+						}]
+					]],
+					["@scope/peer", [["workspace:packages/peer", {"packageLocation": "./packages/peer/", "packageDependencies": [["@scope/peer", "workspace:packages/peer"]], "linkType": "SOFT"}]]]
+				]
+			}`),
+		"/home/src/workspaces/solution/package.json":               `{ "name": "solution", "private": true, "workspaces": ["packages/*"] }`,
+		"/home/src/workspaces/solution/packages/peer/package.json": `{ "name": "@scope/peer", "version": "1.0.0", "types": "./index.d.ts" }`,
+		"/home/src/workspaces/solution/packages/peer/index.d.ts":   `export interface PeerOptions { verbose: boolean }`,
+		"/home/src/workspaces/solution/packages/the-lib/package.json": stringtestutil.Dedent(`
+			{
+				"name": "@scope/lib",
+				"version": "1.0.0",
+				"main": "./src/index.ts",
+				"peerDependencies": { "@scope/peer": "*" },
+				"devDependencies": { "@scope/peer": "workspace:*" }
+			}`),
+		"/home/src/workspaces/solution/packages/the-lib/tsconfig.json": stringtestutil.Dedent(`
+			{
+				"compilerOptions": {
+					"composite": true,
+					"emitDeclarationOnly": true,
+					"module": "esnext",
+					"moduleResolution": "bundler",
+					"strict": true,
+					"rootDir": "./src",
+					"outDir": "./dist"
+				},
+				"include": ["src"]
+			}`),
+		"/home/src/workspaces/solution/packages/the-lib/src/index.ts": stringtestutil.Dedent(`
+			import type { PeerOptions } from "@scope/peer";
+			export class Store {
+				private items: string[] = [];
+				constructor(public options: PeerOptions) {}
+			}`),
+		"/home/src/workspaces/solution/packages/app/package.json": `{ "name": "app", "version": "1.0.0", "dependencies": { "@scope/lib": "workspace:*", "@scope/peer": "workspace:*" } }`,
+		"/home/src/workspaces/solution/packages/app/tsconfig.json": stringtestutil.Dedent(`
+			{
+				"compilerOptions": {
+					"composite": true,
+					"emitDeclarationOnly": true,
+					"module": "esnext",
+					"moduleResolution": "bundler",
+					"strict": true,
+					"rootDir": "./src",
+					"outDir": "./dist"
+				},
+				"include": ["src"],
+				"references": [{ "path": "../the-lib" }]
+			}`),
+		"/home/src/workspaces/solution/packages/app/src/index.ts": stringtestutil.Dedent(`
+			import { Store } from "@scope/lib";
+			export const store = new Store({ verbose: true });`),
+	}
+}
+
+func TestBuildPnpVirtualWorkspaceReference(t *testing.T) {
+	t.Parallel()
+	testCases := []*tscInput{
+		{
+			subScenario:     "virtual workspace replaced by referenced project output",
+			files:           pnpVirtualWorkspaceFiles(),
+			cwd:             "/home/src/workspaces/solution",
+			commandLineArgs: []string{"--b", "packages/app", "--verbose"},
+			edits:           noChangeOnlyEdit,
+		},
+	}
+
+	for _, test := range testCases {
+		test.run(t, "pnpVirtualWorkspace")
+	}
+}
