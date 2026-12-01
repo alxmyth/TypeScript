@@ -112,6 +112,12 @@ func TestPnpManifestKeepsApiWhileManifestCannotBeRead(t *testing.T) {
 	assert.Assert(t, resolvesDep(manifest.Api()))
 	assertKeptManifestWarning(t, warnings.String(), "failed to parse JSON PnP data")
 
+	// Until the broken manifest changes, later cycles neither read it nor warn again.
+	warnings.Reset()
+	assert.Equal(t, manifest.Update(fs, &warnings), tspath.RootedFilePath(""))
+	assert.Equal(t, warnings.String(), "")
+	assert.Assert(t, manifest.Api() == api)
+
 	warnings.Reset()
 	assert.NilError(t, fs.Remove(testManifestData))
 	assert.Equal(t, manifest.Update(fs, &warnings), tspath.RootedFilePath(""))

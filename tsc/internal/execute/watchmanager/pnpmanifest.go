@@ -19,6 +19,10 @@ type PnpManifest struct {
 	files [2]tspath.RootedFilePath
 	// stamps describe the files as they were before the read that api came from.
 	stamps [2]fileStamp
+	// failedStamps describe the files as they were before the last read that failed, if readFailed: a broken manifest
+	// can be large, and is read again only once it changes.
+	failedStamps [2]fileStamp
+	readFailed   bool
 }
 
 type fileStamp struct {
@@ -68,14 +72,15 @@ func (m *PnpManifest) Changed(fs vfs.FS) bool {
 // Update loads a new API when a manifest file changed since the API was read. Watch sessions call it in every cycle,
 // whatever the events: a manifest may change while no watch can see it, as during the first build. It returns the
 // manifest file whose change replaced the API, or "" when the API stays. Call it only between builds, which read the
-// API without a lock. A manifest that cannot be read, say because Yarn is still writing it, keeps the old API, and the
-// next Update reads it again.
+// API without a lock. A manifest that cannot be read, say because Yarn is still writing it, keeps the old API, and an
+// Update after its next change reads it again.
 func (m *PnpManifest) Update(fs vfs.FS, warn io.Writer) tspath.RootedFilePath {
 	if m.Dir() == "" {
 		return ""
 	}
 	stamps := m.stat(fs)
-	if stamps == m.stamps {
+	// Only a write makes an unreadable manifest readable, and a write changes the stamps.
+	if stamps == m.stamps || m.readFailed && stamps == m.failedStamps {
 		return ""
 	}
 	var changedFile tspath.RootedFilePath
@@ -86,12 +91,12 @@ func (m *PnpManifest) Update(fs vfs.FS, warn io.Writer) tspath.RootedFilePath {
 	}
 	api, err := LoadPnpApi(fs, m.dir)
 	if err != nil {
-		// The stamps stay those of the manifest that loaded last, so the next Update reads the manifest again.
+		m.readFailed, m.failedStamps = true, stamps
 		fmt.Fprintf(warn, "Warning: %v; modules resolve with the previous manifest until it can be read.\n", err)
 		return ""
 	}
 	// The stamps were taken before the read: a write that lands during it changes them again.
-	m.api, m.stamps = api, stamps
+	m.api, m.stamps, m.readFailed = api, stamps, false
 	return changedFile
 }
 
