@@ -1441,6 +1441,31 @@ func TestPnpRegistryBuckets(t *testing.T) {
 		assert.Equal(t, app.ExportCount, 2)
 	})
 
+	// A package that imports itself by name reaches its own files through Yarn's self entry.
+	// Those are in the project bucket, also when the manifest spells them from the real
+	// folder of a project opened through a symlink.
+	t.Run("leaves out the package itself when reached through a symlink", func(t *testing.T) {
+		t.Parallel()
+		const realRoot = "/home/src/real-project"
+		const source = "import { appValue } from \"app\";\nexport const value = appValue;\n"
+		files := map[string]any{pnpProjectRoot: vfstest.Symlink(realRoot)}
+		for name, content := range pnpRegistryFiles() {
+			files[realRoot+strings.TrimPrefix(name, pnpProjectRoot)] = content
+		}
+		files[realRoot+"/packages/app/package.json"] = `{"name": "app", "types": "./src/self.d.ts", "dependencies": {"dep-a": "1.0.0", "lib": "workspace:^"}}`
+		files[realRoot+"/packages/app/src/self.d.ts"] = "export declare const appValue: number;\n"
+		files[realRoot+"/packages/app/src/index.ts"] = source
+		session, _ := setupPnpSession(t, files)
+		ctx := context.Background()
+		session.DidOpenFile(ctx, indexURI, 1, source, lsproto.LanguageKindTypeScript)
+		_, err := session.GetCurrentLanguageServiceWithAutoImports(ctx, indexURI)
+		assert.NilError(t, err)
+
+		app := bucketNamed(t, autoImportStats(t, session).NodeModulesBuckets, appDirectory)
+		assert.DeepEqual(t, sortedNames(app.PackageNames), []string{"dep-a", "lib"})
+		assert.Equal(t, app.ExportCount, 2)
+	})
+
 	t.Run("rebuilds after the manifest changes", func(t *testing.T) {
 		t.Parallel()
 		session, utils := setupPnpSession(t, pnpRegistryFiles())

@@ -1547,11 +1547,17 @@ func (b *registryBuilder) discoverPnpPackages(
 ) []*discoveredPackage {
 	pnpApi := b.host.PnpApi()
 	issuer := dirName.AsString()
+	issuerLocator := pnpApi.FindLocator(issuer)
 	getPackageJson := func(packageName string) *packagejson.InfoCacheEntry {
 		packageDirectory, err := pnpApi.ResolveToUnqualified(packageName, issuer)
-		// The package's own files are in project buckets. What it does not depend on, it
-		// reaches through fallbacks at most, which IsImportable rejects.
-		if err != nil || packageDirectory == "" || packageDirectory == issuer || !pnpApi.IsImportable(issuer, packageDirectory) {
+		if err != nil || packageDirectory == "" {
+			return nil
+		}
+		// The package's own files are in project buckets. Its self entry is spelled from the
+		// manifest's real folder, so compare owners rather than paths, as directoryBuckets does.
+		// What it does not depend on, it reaches through fallbacks at most, which IsImportable
+		// rejects.
+		if locator := pnpApi.FindLocator(packageDirectory); locator != nil && issuerLocator != nil && *locator == *issuerLocator || !pnpApi.IsImportable(issuer, packageDirectory) {
 			return nil
 		}
 		// The program loads a virtual instance of a workspace from the workspace's own folder, so
