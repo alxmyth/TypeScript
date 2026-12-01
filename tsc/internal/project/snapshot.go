@@ -43,6 +43,7 @@ type Snapshot struct {
 	ConfigFileRegistry                     *ConfigFileRegistry
 	AutoImports                            *autoimport.Registry
 	autoImportsWatch                       *WatchedFiles[map[tspath.PathKey]tspath.RootedDirectoryPath]
+	pnpManifestWatch                       *WatchedFiles[tspath.RootedDirectoryPath]
 	compilerOptionsForInferredProjects     *core.CompilerOptions
 	inferredProjectContentMappers          []*contentmapper.Mapper
 	inferredProjectContentMapperExtensions []string
@@ -716,6 +717,7 @@ func (s *Snapshot) Clone(
 		pnpApi,
 	)
 	newSnapshot.parentId = s.id
+	newSnapshot.pnpManifestWatch = pnpManifestWatchFor(s.pnpManifestWatch, pnpManifestFolder(pnpApi))
 	newSnapshot.ProjectCollection = projectCollection
 	newSnapshot.ConfigFileRegistry = configFileRegistry
 	newSnapshot.inferredProjectContentMappers = inferredContentMappers

@@ -107,8 +107,17 @@ func (r *watchRegistry) IsPending(id WatcherID) bool {
 
 type PatternsAndIgnored struct {
 	directoriesOutsideWorkspace []tspath.RootedDirectoryPath
-	patternsInsideWorkspace     []string
-	ignored                     map[tspath.RootedDirectoryPath]struct{}
+	// patternsOutsideWorkspace are patterns relative to directories outside the workspace,
+	// which a client that supports relative patterns gets as such.
+	patternsOutsideWorkspace []relativeGlob
+	patternsInsideWorkspace  []string
+	ignored                  map[tspath.RootedDirectoryPath]struct{}
+}
+
+// relativeGlob is a glob pattern relative to a directory.
+type relativeGlob struct {
+	directory tspath.RootedDirectoryPath
+	pattern   string
 }
 
 // toFileSystemWatcherKey produces a deduplication key for a file system watcher.
@@ -218,8 +227,12 @@ func (w *WatchedFiles[T]) Watchers() Watchers {
 		result := w.computeGlobPatterns(w.input)
 		// Never ask the client to watch network locations; see nativepath.IsNetworkPath.
 		result.patternsInsideWorkspace = slices.DeleteFunc(result.patternsInsideWorkspace, nativepath.IsNetworkPath)
-		result.directoriesOutsideWorkspace = slices.DeleteFunc(result.directoriesOutsideWorkspace, func(dir tspath.RootedDirectoryPath) bool {
+		isNetworkDirectory := func(dir tspath.RootedDirectoryPath) bool {
 			return nativepath.IsNetworkPath(dir.AsString())
+		}
+		result.directoriesOutsideWorkspace = slices.DeleteFunc(result.directoriesOutsideWorkspace, isNetworkDirectory)
+		result.patternsOutsideWorkspace = slices.DeleteFunc(result.patternsOutsideWorkspace, func(g relativeGlob) bool {
+			return isNetworkDirectory(g.directory)
 		})
 		globs := slices.Compact(slices.Sorted(slices.Values(result.patternsInsideWorkspace)))
 
@@ -240,17 +253,29 @@ func (w *WatchedFiles[T]) Watchers() Watchers {
 			})
 			changed = true
 		}
-		dirsOutside := slices.CompactFunc(slices.SortedFunc(slices.Values(result.directoriesOutsideWorkspace), func(a, b tspath.RootedDirectoryPath) int {
-			return a.Compare(b)
-		}), func(a, b tspath.RootedDirectoryPath) bool {
-			return a == b
-		})
-		if !slices.EqualFunc(w.outsideWorkspaceWatchers, dirsOutside, func(a *lsproto.FileSystemWatcher, b tspath.RootedDirectoryPath) bool {
-			return fileSystemWatcherGlobString(a) == recursiveDirectoryGlobPattern(b, w.hasRelativePatternCapability)
-		}) {
-			w.outsideWorkspaceWatchers = core.Map(dirsOutside, func(dir tspath.RootedDirectoryPath) *lsproto.FileSystemWatcher {
-				return newRecursiveDirectoryWatcher(dir, w.watchKind, w.hasRelativePatternCapability)
+		sortedDirectories := func(dirs []tspath.RootedDirectoryPath) []tspath.RootedDirectoryPath {
+			return slices.CompactFunc(slices.SortedFunc(slices.Values(dirs), func(a, b tspath.RootedDirectoryPath) int {
+				return a.Compare(b)
+			}), func(a, b tspath.RootedDirectoryPath) bool {
+				return a == b
 			})
+		}
+		outsideWatchers := core.Map(sortedDirectories(result.directoriesOutsideWorkspace), func(dir tspath.RootedDirectoryPath) *lsproto.FileSystemWatcher {
+			return newRecursiveDirectoryWatcher(dir, w.watchKind, w.hasRelativePatternCapability)
+		})
+		relativeGlobs := slices.SortedFunc(slices.Values(result.patternsOutsideWorkspace), func(a, b relativeGlob) int {
+			if c := a.directory.Compare(b.directory); c != 0 {
+				return c
+			}
+			return strings.Compare(a.pattern, b.pattern)
+		})
+		for _, g := range slices.Compact(relativeGlobs) {
+			outsideWatchers = append(outsideWatchers, newDirectoryWatcher(g.directory, g.pattern, w.watchKind, w.hasRelativePatternCapability))
+		}
+		if !slices.EqualFunc(w.outsideWorkspaceWatchers, outsideWatchers, func(a *lsproto.FileSystemWatcher, b *lsproto.FileSystemWatcher) bool {
+			return fileSystemWatcherGlobString(a) == fileSystemWatcherGlobString(b)
+		}) {
+			w.outsideWorkspaceWatchers = outsideWatchers
 			changed = true
 		}
 		if changed {
@@ -461,19 +486,18 @@ func getRecursiveGlobPattern(directory tspath.RootedDirectoryPath) string {
 	return fmt.Sprintf("%s/%s", tspath.RemoveTrailingDirectorySeparator(directory.AsString()), "**/*")
 }
 
-// recursiveDirectoryGlobPattern returns the string form of a recursive watcher
-// for the given directory that would be produced by newRecursiveDirectoryWatcher.
-func recursiveDirectoryGlobPattern(directory tspath.RootedDirectoryPath, useRelativePattern bool) string {
-	if useRelativePattern {
-		return string(lsconv.FileNameToDocumentURI(tspath.RootedFilePathFromPath(directory.AsPath()))) + "/**/*"
-	}
-	return getRecursiveGlobPattern(directory)
-}
-
 // newRecursiveDirectoryWatcher creates a FileSystemWatcher for recursively
 // watching a directory. When useRelativePattern is true, a RelativePattern with
 // a file:// base URI is used; otherwise a plain glob Pattern is used.
 func newRecursiveDirectoryWatcher(directory tspath.RootedDirectoryPath, kind lsproto.WatchKind, useRelativePattern bool) *lsproto.FileSystemWatcher {
+	return newDirectoryWatcher(directory, "**/*", kind, useRelativePattern)
+}
+
+// newDirectoryWatcher creates a FileSystemWatcher for the paths below directory that pattern,
+// relative to it, matches. The builtin watcher watches the directory before the first glob
+// character of the pattern, recursively if the pattern contains "**", and forwards every
+// event there, whatever the rest of the pattern.
+func newDirectoryWatcher(directory tspath.RootedDirectoryPath, pattern string, kind lsproto.WatchKind, useRelativePattern bool) *lsproto.FileSystemWatcher {
 	if useRelativePattern {
 		baseUri := lsproto.URI(lsconv.FileNameToDocumentURI(tspath.RootedFilePathFromPath(directory.AsPath())))
 		return &lsproto.FileSystemWatcher{
@@ -482,13 +506,13 @@ func newRecursiveDirectoryWatcher(directory tspath.RootedDirectoryPath, kind lsp
 					BaseUri: lsproto.WorkspaceFolderOrURI{
 						URI: &baseUri,
 					},
-					Pattern: "**/*",
+					Pattern: pattern,
 				},
 			},
 			Kind: &kind,
 		}
 	}
-	glob := getRecursiveGlobPattern(directory)
+	glob := tspath.RemoveTrailingDirectorySeparator(directory.AsString()) + "/" + pattern
 	return &lsproto.FileSystemWatcher{
 		GlobPattern: lsproto.PatternOrRelativePattern{
 			Pattern: &glob,

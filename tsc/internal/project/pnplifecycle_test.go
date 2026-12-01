@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/microsoft/TypeScript/tsc/internal/bundled"
+	"github.com/microsoft/TypeScript/tsc/internal/glob"
 	"github.com/microsoft/TypeScript/tsc/internal/lsp/lsproto"
 	"github.com/microsoft/TypeScript/tsc/internal/pnp"
 	"github.com/microsoft/TypeScript/tsc/internal/project"
@@ -134,4 +135,62 @@ func TestPnpHalfWrittenInstallKeepsThePreviousManifest(t *testing.T) {
 	})
 	assert.Assert(t, programHasFile(t, session, pnpIndexURI, "/repo/packages/a/index.d.ts"))
 	assert.Assert(t, !programHasFile(t, session, pnpIndexURI, "/repo/packages/b/index.d.ts"))
+}
+
+// pnpManifestWatchMatches reports whether a glob that the session has the client watch for
+// PnP manifest files, and has not taken back, matches path.
+func pnpManifestWatchMatches(t *testing.T, utils *projecttestutil.SessionUtils, path string) bool {
+	t.Helper()
+	unwatched := map[project.WatcherID]bool{}
+	for _, call := range utils.Client().UnwatchFilesCalls() {
+		unwatched[call.ID] = true
+	}
+	for _, call := range utils.Client().WatchFilesCalls() {
+		if !strings.HasPrefix(string(call.ID), "pnp manifest files") || unwatched[call.ID] {
+			continue
+		}
+		for _, watcher := range call.Watchers {
+			pattern, target := "", path
+			if watcher.GlobPattern.Pattern != nil {
+				pattern = *watcher.GlobPattern.Pattern
+			} else {
+				relative := watcher.GlobPattern.RelativePattern
+				base := lsproto.DocumentUri(*relative.BaseUri.URI).FileName().AsString()
+				relativePath, ok := strings.CutPrefix(path, tspath.EnsureTrailingDirectorySeparator(base))
+				if !ok {
+					continue
+				}
+				pattern, target = relative.Pattern, relativePath
+			}
+			g, err := glob.Parse(pattern)
+			assert.NilError(t, err, pattern)
+			if g.Match(target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestPnpManifestAboveTheWorkspaceFolderIsWatched(t *testing.T) {
+	t.Parallel()
+	files := pnpRepoFiles("a", "b")
+	files["/repo/packages/app/tsconfig.json"] = `{"compilerOptions": {"noLib": true, "module": "nodenext"}, "include": ["src"]}`
+	files["/repo/packages/app/src/index.ts"] = "import { a } from \"a\";\nexport const value = a;\n"
+	session, utils := setupPnpSession(t, files, "/repo/packages/app")
+	ctx := context.Background()
+	appURI := lsproto.DocumentUri("file:///repo/packages/app/src/index.ts")
+	session.DidOpenFile(ctx, appURI, 1, files["/repo/packages/app/src/index.ts"].(string), lsproto.LanguageKindTypeScript)
+
+	assert.Assert(t, programHasFile(t, session, appURI, "/repo/packages/a/index.d.ts"))
+	session.WaitForBackgroundTasks()
+	for path, watched := range map[string]bool{
+		"/repo/.pnp.cjs":                  true,
+		"/repo/.pnp.data.json":            true,
+		"/repo/packages/app/sub/.pnp.cjs": false,
+		"/repo/package.json":              false,
+		"/repo/packages/app/src/index.ts": false,
+	} {
+		assert.Equal(t, pnpManifestWatchMatches(t, utils, path), watched, path)
+	}
 }
