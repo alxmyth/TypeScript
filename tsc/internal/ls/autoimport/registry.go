@@ -215,9 +215,9 @@ type RegistryBucket struct {
 	// Paths maps file paths to package names. For project buckets, the package name
 	// is always empty string. For node_modules buckets, this enables reverse lookup
 	// from path to package for granular updates. Only paths for local workspace
-	// packages (symlinked and within the workspace root) have entries here, since
-	// their realpaths are outside node_modules and need reverse lookup for dirty
-	// detection.
+	// packages (within the workspace root, through a symlink or as a PnP dependency)
+	// have entries here, since their realpaths are outside node_modules and need
+	// reverse lookup for dirty detection.
 	//
 	// Paths is considered immutable after the bucket is finalized.
 	// It should be fully replaced rather than mutated while changing a bucket.
@@ -315,6 +315,10 @@ type directory struct {
 	name           tspath.RootedDirectoryPath
 	packageJson    *packagejson.InfoCacheEntry
 	hasNodeModules bool
+	// pnpPackage is set when the directory is the location of a package of the PnP
+	// manifest. Its bucket then holds the dependencies of that package rather than the
+	// contents of a node_modules directory.
+	pnpPackage bool
 }
 
 func (d *directory) Clone() *directory {
@@ -322,6 +326,7 @@ func (d *directory) Clone() *directory {
 		name:           d.name,
 		packageJson:    d.packageJson,
 		hasNodeModules: d.hasNodeModules,
+		pnpPackage:     d.pnpPackage,
 	}
 }
 
@@ -331,7 +336,11 @@ type Registry struct {
 
 	// exports      map[tspath.PathKey][]*RawExport
 	directories map[tspath.PathKey]*directory
+	// pnpApi is the PnP API that directories and the buckets of PnP packages were computed with.
+	pnpApi *pnp.PnpApi
 
+	// nodeModules holds the buckets of node_modules directories and of PnP packages, keyed by
+	// the directory that contains node_modules or is the location of the package.
 	nodeModules        map[tspath.PathKey]*RegistryBucket
 	projects           map[ProjectID]*RegistryBucket
 	uniquePackageCount int
@@ -364,20 +373,45 @@ func (r *Registry) IsPreparedForImportingFile(fileName tspath.RootedFilePath, pr
 		return false
 	}
 
-	dirPath := path.Parent()
-	for {
-		if dirBucket, ok := r.nodeModules[dirPath]; ok {
-			if dirBucket.state.possiblyNeedsRebuildForFile(path, preferences) {
-				return false
-			}
+	prepared := true
+	forEachImportableBucket(path.Parent(), importsFromPnp(r.pnpApi, fileName.AsString()), r.bucketAt, func(dirPath tspath.PathKey, _ bool) bool {
+		prepared = !r.nodeModules[dirPath].state.possiblyNeedsRebuildForFile(path, preferences)
+		return !prepared
+	})
+	return prepared
+}
+
+// importsFromPnp reports whether PnP resolves the imports of the file or directory at path.
+func importsFromPnp(pnpApi *pnp.PnpApi, path string) bool {
+	return pnpApi != nil && pnpApi.IsPathManaged(path)
+}
+
+// forEachImportableBucket calls visit for dirPath and each of its ancestors, innermost first,
+// that has a bucket the files in dirPath can import from, until visit returns true. The files
+// that PnP manages (fromPnp) import only the dependencies of the package that owns them,
+// which the bucket of that package holds, so their walk ends at that bucket. Other files see
+// no bucket of a PnP package.
+func forEachImportableBucket(
+	dirPath tspath.PathKey,
+	fromPnp bool,
+	bucketAt func(tspath.PathKey) (exists bool, pnpPackage bool),
+	visit func(dirPath tspath.PathKey, pnpPackage bool) (stop bool),
+) {
+	dirPath.ForEachAncestorDirectory(func(dirPath tspath.PathKey) (any, bool) {
+		exists, pnpPackage := bucketAt(dirPath)
+		if !exists || (pnpPackage && !fromPnp) {
+			return nil, false
 		}
-		parent := dirPath.Parent()
-		if parent == dirPath {
-			break
-		}
-		dirPath = parent
+		return nil, visit(dirPath, pnpPackage) || pnpPackage
+	})
+}
+
+// bucketAt reports whether dirPath has a bucket, and whether it is the bucket of a PnP package.
+func (r *Registry) bucketAt(dirPath tspath.PathKey) (exists bool, pnpPackage bool) {
+	if _, ok := r.nodeModules[dirPath]; !ok {
+		return false, false
 	}
-	return true
+	return true, r.directories[dirPath].pnpPackage
 }
 
 func (r *Registry) NodeModulesDirectories() map[tspath.PathKey]tspath.RootedDirectoryPath {
@@ -545,6 +579,7 @@ func (b *registryBuilder) Build() *Registry {
 		caseSensitivity:    b.base.caseSensitivity,
 		userPreferences:    b.userPreferences,
 		directories:        core.FirstResult(b.directories.Finalize()),
+		pnpApi:             b.host.PnpApi(),
 		nodeModules:        core.FirstResult(b.nodeModules.Finalize()),
 		projects:           core.FirstResult(b.projects.Finalize()),
 		specifierCache:     core.FirstResult(b.specifierCache.Build()),
@@ -632,25 +667,41 @@ func (b *registryBuilder) updateBucketAndDirectoryExistence(change RegistryChang
 		}
 	}
 
+	pnpApi := b.host.PnpApi()
+	pnpApiChanged := pnpApi != b.base.pnpApi
+	// directoryBuckets returns whether dirName has a node_modules bucket, and whether it has
+	// the bucket of a PnP package.
+	directoryBuckets := func(dirName tspath.RootedDirectoryPath) (hasNodeModules bool, pnpPackage bool) {
+		if pnpApi != nil {
+			if packageDirectory := pnpApi.FindPackageDirectory(dirName.AsString()); packageDirectory != "" {
+				// PnP resolves imports from the directories it manages without node_modules.
+				return false, packageDirectory == dirName.AsString()
+			}
+		}
+		return b.host.FS().DirectoryExists(dirName.ResolveDirectory("node_modules")), false
+	}
+
 	updateDirectory := func(dirPath tspath.PathKey, dirName tspath.RootedDirectoryPath, packageJsonChanged bool) {
 		packageJsonFileName := dirName.ResolveFile("package.json")
-		hasNodeModules := b.host.FS().DirectoryExists(dirName.ResolveDirectory("node_modules"))
+		hasNodeModules, pnpPackage := directoryBuckets(dirName)
 		if entry, ok := b.directories.Get(dirPath); ok {
 			entry.ChangeIf(func(dir *directory) bool {
-				return packageJsonChanged || dir.hasNodeModules != hasNodeModules
+				return packageJsonChanged || dir.hasNodeModules != hasNodeModules || dir.pnpPackage != pnpPackage
 			}, func(dir *directory) {
 				dir.packageJson = b.host.GetPackageJson(packageJsonFileName)
 				dir.hasNodeModules = hasNodeModules
+				dir.pnpPackage = pnpPackage
 			})
 		} else {
 			b.directories.Add(dirPath, &directory{
 				name:           dirName,
 				packageJson:    b.host.GetPackageJson(packageJsonFileName),
 				hasNodeModules: hasNodeModules,
+				pnpPackage:     pnpPackage,
 			})
 		}
 
-		if hasNodeModules {
+		if hasNodeModules || pnpPackage {
 			if _, ok := b.nodeModules.Get(dirPath); !ok {
 				b.nodeModules.Add(dirPath, newRegistryBucket())
 			}
@@ -668,7 +719,11 @@ func (b *registryBuilder) updateBucketAndDirectoryExistence(change RegistryChang
 		b.base.directories,
 		neededDirectories,
 		func(dir *directory, dirName tspath.RootedDirectoryPath) bool {
-			return !packageJsonChanged(dirName) && dir.hasNodeModules == b.host.FS().DirectoryExists(dirName.ResolveDirectory("node_modules"))
+			if pnpApiChanged || packageJsonChanged(dirName) {
+				return false
+			}
+			hasNodeModules, pnpPackage := directoryBuckets(dirName)
+			return dir.hasNodeModules == hasNodeModules && dir.pnpPackage == pnpPackage
 		},
 		func(dirPath tspath.PathKey, dirName tspath.RootedDirectoryPath) {
 			// Need and don't have
@@ -700,6 +755,16 @@ func (b *registryBuilder) updateBucketAndDirectoryExistence(change RegistryChang
 			}
 		},
 	)
+
+	if pnpApiChanged {
+		// A new manifest can resolve the same dependencies to other packages.
+		b.nodeModules.Range(func(entry *dirty.MapEntry[tspath.PathKey, *RegistryBucket]) bool {
+			if dir, ok := b.directories.Get(entry.Key()); ok && dir.Value().pnpPackage && !entry.Value().state.multipleFilesDirty {
+				entry.Change(func(bucket *RegistryBucket) { bucket.state.multipleFilesDirty = true })
+			}
+			return true
+		})
+	}
 
 	if logger != nil {
 		for _, dirPath := range addedNodeModulesDirs {
@@ -801,6 +866,8 @@ func (b *registryBuilder) updateIndexes(ctx context.Context, change RegistryChan
 		dependencyNames *collections.Set[string]
 		dirName         tspath.RootedDirectoryPath
 		dirPath         tspath.PathKey
+		// pnpPackage is set for the bucket of a PnP package.
+		pnpPackage bool
 
 		// For granular updates.
 		isUpdate       bool
@@ -855,39 +922,47 @@ func (b *registryBuilder) updateIndexes(ctx context.Context, change RegistryChan
 
 	// --- Collect node_modules tasks ---
 	var nodeModulesTasks []*nodeModulesBucketTask
-	change.RequestedFile.ForEachAncestorDirectory(func(dirPath tspath.PathKey) (any, bool) {
-		if nodeModulesBucket, ok := b.nodeModules.Get(dirPath); ok {
-			dirName := core.FirstResult(b.directories.Get(dirPath)).Value().name
-			dependencies := b.computeDependenciesForNodeModulesDirectory(change, allResolvedPackageNames, dirName, dirPath)
-			bucketState := nodeModulesBucket.Value().state
-			// !!! Optimization: handle different dependency set via granular updates
-			needsFullRebuild := bucketState.multipleFilesDirty ||
-				!nodeModulesBucket.Value().DependencyNames.Equals(dependencies) ||
-				!bucketState.buildPreferences.Equal(bucketBuildPreferencesFromUserPreferences(b.userPreferences)) ||
-				!recursiveSearchSubset(targetRecursivePackages, bucketState.recursiveSearchPackages)
-			dirtyPackages := bucketState.DirtyPackages()
-			canDoGranularUpdate := !needsFullRebuild && dirtyPackages.Len() > 0
-
-			if needsFullRebuild {
-				nodeModulesTasks = append(nodeModulesTasks, &nodeModulesBucketTask{
-					entry:           nodeModulesBucket,
-					dependencyNames: dependencies,
-					dirName:         dirName,
-					dirPath:         dirPath,
-				})
-			} else if canDoGranularUpdate {
-				nodeModulesTasks = append(nodeModulesTasks, &nodeModulesBucketTask{
-					entry:           nodeModulesBucket,
-					dependencyNames: dependencies,
-					dirName:         dirName,
-					dirPath:         dirPath,
-					isUpdate:        true,
-					existingBucket:  nodeModulesBucket.Value(),
-					dirtyPackages:   dirtyPackages,
-				})
-			}
+	fromPnp := importsFromPnp(b.host.PnpApi(), change.RequestedFileName.AsString())
+	forEachImportableBucket(change.RequestedFile.Parent(), fromPnp, b.bucketAt, func(dirPath tspath.PathKey, pnpPackage bool) bool {
+		nodeModulesBucket := core.FirstResult(b.nodeModules.Get(dirPath))
+		dir := core.FirstResult(b.directories.Get(dirPath)).Value()
+		dirName := dir.name
+		var dependencies *collections.Set[string]
+		if pnpPackage {
+			dependencies = b.computeDependenciesForPnpPackage(allResolvedPackageNames, dir)
+		} else {
+			dependencies = b.computeDependenciesForNodeModulesDirectory(change, allResolvedPackageNames, dirName, dirPath)
 		}
-		return nil, false
+		bucketState := nodeModulesBucket.Value().state
+		// !!! Optimization: handle different dependency set via granular updates
+		needsFullRebuild := bucketState.multipleFilesDirty ||
+			!nodeModulesBucket.Value().DependencyNames.Equals(dependencies) ||
+			!bucketState.buildPreferences.Equal(bucketBuildPreferencesFromUserPreferences(b.userPreferences)) ||
+			!recursiveSearchSubset(targetRecursivePackages, bucketState.recursiveSearchPackages)
+		dirtyPackages := bucketState.DirtyPackages()
+		canDoGranularUpdate := !needsFullRebuild && dirtyPackages.Len() > 0
+
+		if needsFullRebuild {
+			nodeModulesTasks = append(nodeModulesTasks, &nodeModulesBucketTask{
+				entry:           nodeModulesBucket,
+				dependencyNames: dependencies,
+				dirName:         dirName,
+				dirPath:         dirPath,
+				pnpPackage:      pnpPackage,
+			})
+		} else if canDoGranularUpdate {
+			nodeModulesTasks = append(nodeModulesTasks, &nodeModulesBucketTask{
+				entry:           nodeModulesBucket,
+				dependencyNames: dependencies,
+				dirName:         dirName,
+				dirPath:         dirPath,
+				pnpPackage:      pnpPackage,
+				isUpdate:        true,
+				existingBucket:  nodeModulesBucket.Value(),
+				dirtyPackages:   dirtyPackages,
+			})
+		}
+		return false
 	})
 
 	var nodeModulesLogger *logging.LogTree
@@ -900,13 +975,28 @@ func (b *registryBuilder) updateIndexes(ctx context.Context, change RegistryChan
 	discoveryStart := time.Now()
 	for _, task := range nodeModulesTasks {
 		wg.Go(func() {
-			if task.isUpdate {
+			switch {
+			case task.isUpdate:
 				task.packageNames = task.dirtyPackages
-			} else {
+			case task.pnpPackage:
+				task.packageNames = task.dependencyNames
+			default:
 				task.directoryPackageNames = getPackageNamesInNodeModules(task.dirName.ResolveDirectory("node_modules"), b.host.FS())
 				task.packageNames = core.Coalesce(task.dependencyNames, task.directoryPackageNames)
 			}
-			task.discovered = b.discoverBucketPackages(task.packageNames, task.dirName, task.dirPath)
+			if !task.pnpPackage {
+				task.discovered = b.discoverBucketPackages(task.packageNames, task.dirName, task.dirPath)
+				return
+			}
+			task.discovered = b.discoverPnpPackages(task.packageNames, task.dirName, task.dirPath)
+			if !task.isUpdate {
+				// A PnP package has no directory listing its packages: they are the
+				// dependencies found.
+				task.directoryPackageNames = collections.NewSetWithSizeHint[string](len(task.discovered))
+				for _, pkg := range task.discovered {
+					task.directoryPackageNames.Add(pkg.packageName)
+				}
+			}
 		})
 	}
 	wg.Wait()
@@ -1362,6 +1452,22 @@ func (b *registryBuilder) computeDependenciesForNodeModulesDirectory(change Regi
 	return dependencies
 }
 
+// computeDependenciesForPnpPackage returns the names of the packages that the bucket of the
+// PnP package at dir includes when it can import them: the dependencies and peer
+// dependencies in its package.json, and the packages that programs import.
+func (b *registryBuilder) computeDependenciesForPnpPackage(allResolvedPackageNames map[ProjectID]*collections.Set[string], dir *directory) *collections.Set[string] {
+	dependencies := &collections.Set[string]{}
+	if dir.packageJson.Exists() {
+		addPackageJsonDependencies(dir.packageJson.Contents, dependencies)
+	}
+	for _, resolvedPackageNames := range allResolvedPackageNames {
+		for name := range resolvedPackageNames.Keys() {
+			dependencies.Add(name)
+		}
+	}
+	return dependencies
+}
+
 // discoveredPackage represents a package found during the discovery phase.
 // It holds the resolved package.json and realpath for deduplication.
 // When both a real package and a corresponding @types package exist (e.g., react + @types/react),
@@ -1388,7 +1494,6 @@ type perPackageExtractionResult struct {
 	statsExports                     int
 	statsUsedChecker                 int
 	skippedEntrypoints               int
-	isSymlinked                      bool
 	failedAmbientModuleLookupSources map[tspath.PathKey]*failedAmbientModuleLookupSource
 	failedAmbientModuleLookupTargets *collections.Set[string]
 }
@@ -1424,31 +1529,85 @@ func (b *registryBuilder) discoverBucketPackages(
 				typesPackageJson = typesJson
 			}
 		}
-		var realpath tspath.RootedDirectoryPath
-		if packageJson.DirectoryExists {
-			realpath = tspath.RootedDirectoryPathFromPath(b.host.FS().Realpath(packageJson.PackageDirectory.AsDirectoryPath().AsPath()))
-		}
-		var typesRealpath tspath.RootedDirectoryPath
-		if typesPackageJson != nil {
-			typesRealpath = tspath.RootedDirectoryPathFromPath(b.host.FS().Realpath(typesPackageJson.PackageDirectory.AsDirectoryPath().AsPath()))
-		}
-		caseSensitivity := b.host.FS().CaseSensitivity()
-		isLocal := realpath != "" &&
-			!realpath.ContainsLowercaseDirectorySequence("/node_modules/") &&
-			caseSensitivity.PathKey(b.currentDirectory.AsPath()).ContainsPath(
-				caseSensitivity.PathKey(realpath.AsPath()),
-			)
-		result = append(result, &discoveredPackage{
-			packageName:      packageName,
-			packageJson:      packageJson,
-			realpath:         realpath,
-			typesPackageJson: typesPackageJson,
-			typesRealpath:    typesRealpath,
-			dirPath:          dirPath,
-			isLocal:          isLocal,
-		})
+		result = append(result, b.newDiscoveredPackage(packageName, packageJson, typesPackageJson, dirPath))
 	}
 	return result
+}
+
+// discoverPnpPackages resolves through the PnP manifest the package.json and realpath of each
+// package in packageNames that the PnP package at dirName can import. This replaces
+// discoverBucketPackages for the bucket of a PnP package.
+func (b *registryBuilder) discoverPnpPackages(
+	packageNames *collections.Set[string],
+	dirName tspath.RootedDirectoryPath,
+	dirPath tspath.PathKey,
+) []*discoveredPackage {
+	pnpApi := b.host.PnpApi()
+	issuer := dirName.AsString()
+	getPackageJson := func(packageName string) *packagejson.InfoCacheEntry {
+		packageDirectory, err := pnpApi.ResolveToUnqualified(packageName, issuer)
+		// The package's own files are in project buckets. What it does not depend on, it
+		// reaches through fallbacks at most, which IsImportable rejects.
+		if err != nil || packageDirectory == "" || packageDirectory == issuer || !pnpApi.IsImportable(issuer, packageDirectory) {
+			return nil
+		}
+		// The program loads a virtual instance of a workspace from the workspace's own folder, so
+		// index it there too; otherwise the project bucket offers the same exports a second time.
+		packageDirectory = pnpApi.DevirtualizeWorkspacePath(packageDirectory)
+		packageJson := b.host.GetPackageJson(tspath.RootedDirectoryPathFromAbsolute(packageDirectory).ResolveFile("package.json"))
+		if !packageJson.DirectoryExists {
+			return nil
+		}
+		return packageJson
+	}
+
+	result := make([]*discoveredPackage, 0, packageNames.Len())
+	for packageName := range packageNames.Keys() {
+		packageJson := getPackageJson(packageName)
+		var typesPackageJson *packagejson.InfoCacheEntry
+		if typesPackageName := module.GetTypesPackageName(packageName); typesPackageName != packageName {
+			typesPackageJson = getPackageJson(typesPackageName)
+		}
+		if packageJson == nil && typesPackageJson == nil {
+			continue
+		}
+		result = append(result, b.newDiscoveredPackage(packageName, packageJson, typesPackageJson, dirPath))
+	}
+	return result
+}
+
+// newDiscoveredPackage returns the discovered package for packageName, whose package.json
+// is packageJson, and whose types are in typesPackageJson if it has an @types package.
+// Either can be nil.
+func (b *registryBuilder) newDiscoveredPackage(
+	packageName string,
+	packageJson *packagejson.InfoCacheEntry,
+	typesPackageJson *packagejson.InfoCacheEntry,
+	dirPath tspath.PathKey,
+) *discoveredPackage {
+	var realpath tspath.RootedDirectoryPath
+	if packageJson != nil && packageJson.DirectoryExists {
+		realpath = tspath.RootedDirectoryPathFromPath(b.host.FS().Realpath(packageJson.PackageDirectory.AsDirectoryPath().AsPath()))
+	}
+	var typesRealpath tspath.RootedDirectoryPath
+	if typesPackageJson != nil {
+		typesRealpath = tspath.RootedDirectoryPathFromPath(b.host.FS().Realpath(typesPackageJson.PackageDirectory.AsDirectoryPath().AsPath()))
+	}
+	caseSensitivity := b.host.FS().CaseSensitivity()
+	isLocal := realpath != "" &&
+		!realpath.ContainsLowercaseDirectorySequence("/node_modules/") &&
+		caseSensitivity.PathKey(b.currentDirectory.AsPath()).ContainsPath(
+			caseSensitivity.PathKey(realpath.AsPath()),
+		)
+	return &discoveredPackage{
+		packageName:      packageName,
+		packageJson:      packageJson,
+		realpath:         realpath,
+		typesPackageJson: typesPackageJson,
+		typesRealpath:    typesRealpath,
+		dirPath:          dirPath,
+		isLocal:          isLocal,
+	}
 }
 
 // extractPackage extracts exports from a single package.json.
@@ -1516,7 +1675,6 @@ func (b *registryBuilder) extractPackage(
 		if fileName != realpathFileName {
 			symlinkPath := b.base.caseSensitivity.PathKey(tspath.RootedPath(fileName))
 			symlinks[realpathPath] = pathAndFileName{path: symlinkPath, fileName: fileName}
-			result.isSymlinked = true
 		}
 		wg.Go(func() {
 			file := b.host.GetSourceFile(realpathFileName, realpathPath)
@@ -1623,7 +1781,9 @@ func installExtractions(
 		for target := range extraction.failedAmbientModuleLookupTargets.Keys() {
 			result.possibleFailedAmbientModuleLookupTargets.Add(target)
 		}
-		if extraction.isSymlinked && pkg.isLocal {
+		// A local package in node_modules is a symlink to the workspace. A PnP dependency on a
+		// workspace is the workspace directory itself.
+		if pkg.isLocal {
 			result.workspacePackages.Add(pkg.packageName)
 		}
 		result.stats.exports.Add(int32(extraction.statsExports))
@@ -1858,4 +2018,12 @@ func (b *registryBuilder) resolveAmbientModuleName(moduleName string, fromPath t
 		}
 		return nil, false
 	}))
+}
+
+// bucketAt reports whether dirPath has a bucket, and whether it is the bucket of a PnP package.
+func (b *registryBuilder) bucketAt(dirPath tspath.PathKey) (exists bool, pnpPackage bool) {
+	if _, ok := b.nodeModules.Get(dirPath); !ok {
+		return false, false
+	}
+	return true, core.FirstResult(b.directories.Get(dirPath)).Value().pnpPackage
 }
