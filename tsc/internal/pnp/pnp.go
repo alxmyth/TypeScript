@@ -27,6 +27,16 @@ func IsPnpLoaderFile(path string) bool {
 	return strings.HasSuffix(path, ".pnp.cjs")
 }
 
+// IsPnpManifestFile reports whether path is a file of a Yarn PnP manifest: the .pnp.cjs
+// loader, or the .pnp.data.json that holds the data when the loader does not inline it.
+func IsPnpManifestFile(path string) bool {
+	switch tspath.GetBaseFileName(path) {
+	case ".pnp.cjs", ".pnp.data.json":
+		return true
+	}
+	return false
+}
+
 // manifestError reports a manifest that cannot be used, for the reason given.
 func manifestError(manifestDir string, reason string) *PnpError {
 	return &PnpError{

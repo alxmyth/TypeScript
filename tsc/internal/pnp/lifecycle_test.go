@@ -44,7 +44,7 @@ type readCountingFS struct {
 }
 
 func (f *readCountingFS) ReadFile(path tspath.RootedFilePath) (string, bool) {
-	if base := tspath.GetBaseFileName(path.AsString()); base == ".pnp.cjs" || base == ".pnp.data.json" {
+	if IsPnpManifestFile(path.AsString()) {
 		f.reads.Add(1)
 	}
 	return f.FS.ReadFile(path)
@@ -62,6 +62,20 @@ func (f *unreadableFS) ReadFile(path tspath.RootedFilePath) (string, bool) {
 		return "", false
 	}
 	return f.FS.ReadFile(path)
+}
+
+func TestIsPnpManifestFile(t *testing.T) {
+	t.Parallel()
+	for path, expected := range map[string]bool{
+		"/p/.pnp.cjs":          true,
+		"/p/.pnp.data.json":    true,
+		"/p/.pnp.loader.mjs":   false,
+		"/p/src/pnp.data.json": false,
+	} {
+		if got := IsPnpManifestFile(path); got != expected {
+			t.Errorf("IsPnpManifestFile(%q): expected %v, got %v", path, expected, got)
+		}
+	}
 }
 
 func TestManifestIsReadOnFirstUse(t *testing.T) {
