@@ -21,6 +21,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/module"
 	"github.com/microsoft/TypeScript/tsc/internal/modulespecifiers"
 	"github.com/microsoft/TypeScript/tsc/internal/packagejson"
+	"github.com/microsoft/TypeScript/tsc/internal/pnp"
 	"github.com/microsoft/TypeScript/tsc/internal/printer"
 	"github.com/microsoft/TypeScript/tsc/internal/scanner"
 	"github.com/microsoft/TypeScript/tsc/internal/stringutil"
@@ -832,14 +833,15 @@ func (l *LanguageService) getCompletionEntriesForNonRelativeModules(
 		})
 	}
 
-	l.getCompletionEntriesFromTypings(program, scriptDirectory, fragmentDirectory, extensionOptions, result)
+	pnpPackages := newPnpScriptPackages(program, scriptDirectory)
+	l.getCompletionEntriesFromTypings(program, scriptDirectory, pnpPackages, fragmentDirectory, extensionOptions, result)
 
 	if moduleResolutionUsesNodeModules(moduleResolution) {
 		// If looking for a global package name, don't just include everything in `node_modules` because that includes dependencies' own dependencies.
 		// (But do if we didn't find anything, e.g. 'package.json' missing.)
 		foundGlobal := false
 		if fragmentDirectory == "" {
-			for _, moduleName := range l.enumerateNodeModulesVisibleToScript(scriptDirectory) {
+			for _, moduleName := range l.enumerateNodeModulesVisibleToScript(scriptDirectory, pnpPackages) {
 				moduleResult := moduleCompletionNameAndKind{
 					name: moduleName,
 					kind: moduleCompletionKindExternalModuleName,
@@ -900,18 +902,35 @@ func (l *LanguageService) getCompletionEntriesForNonRelativeModules(
 				}
 			}
 
+			// The walk finds the packages in the node_modules directories of the ancestors, but
+			// a script that PnP manages imports the dependencies of its package, which only the
+			// first directory of the walk, the script's own, looks up.
+			findPackageDirectory := func(ancestor tspath.RootedDirectoryPath, packagePath string) (tspath.RootedDirectoryPath, bool) {
+				if pnpPackages == nil {
+					return ancestor.ResolveDirectory(tspath.CombinePaths("node_modules", packagePath)), true
+				}
+				if ancestor != scriptDirectory {
+					return "", false
+				}
+				return pnpPackages.packageDirectory(packagePath)
+			}
+
 			ancestorLookup := func(ancestor tspath.RootedDirectoryPath) (any, bool) {
-				nodeModules := ancestor.ResolveDirectory("node_modules")
-				if l.host.DirectoryExists(nodeModules) {
-					l.getCompletionEntriesForDirectoryFragment(
-						fragment,
-						nodeModules,
-						extensionOptions,
-						program,
-						false, /* moduleSpecifierIsRelative */
-						"",
-						result,
-					)
+				if pnpPackages == nil {
+					nodeModules := ancestor.ResolveDirectory("node_modules")
+					if l.host.DirectoryExists(nodeModules) {
+						l.getCompletionEntriesForDirectoryFragment(
+							fragment,
+							nodeModules,
+							extensionOptions,
+							program,
+							false, /* moduleSpecifierIsRelative */
+							"",
+							result,
+						)
+					}
+				} else if ancestor == scriptDirectory {
+					l.getCompletionEntriesForPnpDependencies(pnpPackages, fragment, extensionOptions, program, result)
 				}
 				importsLookup(ancestor)
 				return nil, false
@@ -941,21 +960,22 @@ func (l *LanguageService) getCompletionEntriesForNonRelativeModules(
 						importsLookup(ancestor)
 						return nil, false
 					}
-					packageDirectory := ancestor.ResolveDirectory(tspath.CombinePaths("node_modules", packagePath))
-					packageJsonInfo := program.GetPackageJsonInfo(packageDirectory.ResolveFile("package.json"))
-					if packageJsonInfo != nil && packageJsonInfo.Exists() {
-						fragmentSubpath := strings.Join(components, "/")
-						if len(components) > 0 && tspath.HasTrailingDirectorySeparator(fragment) {
-							fragmentSubpath += "/"
-						}
-						if exportsOrImportsLookup(
-							&packageJsonInfo.Contents.Exports,
-							fragmentSubpath,
-							packageDirectory,
-							true,  /*isExports*/
-							false, /*isImports*/
-						) {
-							return nil, false
+					if packageDirectory, ok := findPackageDirectory(ancestor, packagePath); ok {
+						packageJsonInfo := program.GetPackageJsonInfo(packageDirectory.ResolveFile("package.json"))
+						if packageJsonInfo != nil && packageJsonInfo.Exists() {
+							fragmentSubpath := strings.Join(components, "/")
+							if len(components) > 0 && tspath.HasTrailingDirectorySeparator(fragment) {
+								fragmentSubpath += "/"
+							}
+							if exportsOrImportsLookup(
+								&packageJsonInfo.Contents.Exports,
+								fragmentSubpath,
+								packageDirectory,
+								true,  /*isExports*/
+								false, /*isImports*/
+							) {
+								return nil, false
+							}
 						}
 					}
 					nodeModulesDirectoryOrImportsLookup(ancestor)
@@ -1033,9 +1053,12 @@ func getAmbientModuleName(symbol *ast.Symbol) string {
 	return stringutil.StripQuotes(symbol.Name())
 }
 
+// getCompletionEntriesFromTypings adds the completions from the type packages visible to
+// scripts in scriptDirectory, which pnpPackages lists if PnP manages them.
 func (l *LanguageService) getCompletionEntriesFromTypings(
 	program *compiler.Program,
 	scriptDirectory tspath.RootedDirectoryPath,
+	pnpPackages *pnpScriptPackages,
 	fragmentDirectory string,
 	extensionOptions *extensionOptions,
 	result *moduleCompletionNameAndKindSet,
@@ -1047,6 +1070,35 @@ func (l *LanguageService) getCompletionEntriesFromTypings(
 
 	for _, root := range typeRoots {
 		l.getCompletionEntriesFromTypingsDirectories(root, options, fragmentDirectory, extensionOptions, program, seen, result)
+	}
+
+	if pnpPackages != nil {
+		// The type packages visible to the script are the @types dependencies of its package.
+		for _, dependency := range pnpPackages.dependencyNames {
+			typeDirectoryName, ok := strings.CutPrefix(dependency, "@types/")
+			if !ok {
+				continue
+			}
+			packageName := module.UnmangleScopedPackageName(typeDirectoryName)
+			if len(options.Types) > 0 && !slices.Contains(options.Types, packageName) {
+				continue
+			}
+			if fragmentDirectory == "" {
+				if !seen[packageName] {
+					result.add(moduleCompletionNameAndKind{name: packageName, kind: moduleCompletionKindExternalModuleName})
+					seen[packageName] = true
+				}
+				continue
+			}
+			remainingFragment := tryRemoveDirectoryPrefix(fragmentDirectory, packageName, program.CaseSensitivity())
+			if remainingFragment == nil {
+				continue
+			}
+			if packageDirectory, ok := pnpPackages.packageDirectory(dependency); ok {
+				l.getCompletionEntriesForDirectoryFragment(*remainingFragment, packageDirectory, extensionOptions, program, false, "", result)
+			}
+		}
+		return
 	}
 
 	globalCacheLocation := program.GetGlobalTypingsCacheLocation()
@@ -1113,7 +1165,15 @@ func tryRemoveDirectoryPrefix(path string, prefix string, caseSensitivity tspath
 	return &withoutPrefix
 }
 
-func (l *LanguageService) enumerateNodeModulesVisibleToScript(scriptDirectory tspath.RootedDirectoryPath) []string {
+func (l *LanguageService) enumerateNodeModulesVisibleToScript(scriptDirectory tspath.RootedDirectoryPath, pnpPackages *pnpScriptPackages) []string {
+	if pnpPackages != nil {
+		// The script imports only the dependencies of its package, and not those that the
+		// package.json files of the packages above it, such as the root workspace, list.
+		return core.Filter(pnpPackages.dependencyNames, func(name string) bool {
+			return !strings.HasPrefix(name, "@types/")
+		})
+	}
+
 	var result []string
 	globalCacheLocation := l.program.GetGlobalTypingsCacheLocation()
 
@@ -1132,6 +1192,93 @@ func (l *LanguageService) enumerateNodeModulesVisibleToScript(scriptDirectory ts
 	})
 
 	return result
+}
+
+// pnpScriptPackages are the packages that the scripts in a directory that PnP manages
+// import by name: the dependencies of the package that owns the directory. Nothing in
+// node_modules directories is visible to them.
+type pnpScriptPackages struct {
+	pnpApi          *pnp.PnpApi
+	scriptDirectory tspath.RootedDirectoryPath
+	dependencyNames []string
+}
+
+// newPnpScriptPackages returns the packages that the scripts in scriptDirectory import, or
+// nil if PnP does not manage scriptDirectory.
+func newPnpScriptPackages(program *compiler.Program, scriptDirectory tspath.RootedDirectoryPath) *pnpScriptPackages {
+	pnpApi := program.PnpApi()
+	if pnpApi == nil || !pnpApi.IsPathManaged(scriptDirectory.AsString()) {
+		return nil
+	}
+	return &pnpScriptPackages{
+		pnpApi:          pnpApi,
+		scriptDirectory: scriptDirectory,
+		dependencyNames: pnpApi.GetDependencyNames(scriptDirectory.AsString()),
+	}
+}
+
+// packageDirectory returns the directory of the dependency that the scripts import as
+// packageName.
+func (p *pnpScriptPackages) packageDirectory(packageName string) (tspath.RootedDirectoryPath, bool) {
+	directory, err := p.pnpApi.ResolveToUnqualified(packageName, p.scriptDirectory.AsString())
+	if err != nil || directory == "" {
+		return "", false
+	}
+	return tspath.RootedDirectoryPathFromAbsolute(directory), true
+}
+
+// getCompletionEntriesForPnpDependencies adds the entries for fragment that listing a
+// node_modules directory adds, from the dependencies in packages: their names and scopes,
+// then the files of the one fragment names.
+func (l *LanguageService) getCompletionEntriesForPnpDependencies(
+	packages *pnpScriptPackages,
+	fragment string,
+	extensionOptions *extensionOptions,
+	program *compiler.Program,
+	result *moduleCompletionNameAndKindSet,
+) {
+	// As for a directory, the client filters the entries by the basename.
+	fragment = tspath.NormalizeSlashes(fragment)
+	if !tspath.HasTrailingDirectorySeparator(fragment) {
+		fragment = tspath.GetDirectoryPath(fragment)
+	}
+
+	packageName, subpath, _ := strings.Cut(fragment, "/")
+	if packageName == "" {
+		for _, dependency := range packages.dependencyNames {
+			if scope, _, ok := strings.Cut(dependency, "/"); ok && strings.HasPrefix(dependency, "@") {
+				dependency = scope
+			}
+			// As when listing node_modules, leave out the @types scope.
+			if dependency != "@types" {
+				result.add(moduleCompletionNameAndKind{name: dependency, kind: moduleCompletionKindDirectory})
+			}
+		}
+		return
+	}
+	if strings.HasPrefix(packageName, "@") {
+		var scopedName string
+		scopedName, subpath, _ = strings.Cut(subpath, "/")
+		if scopedName == "" {
+			// The packages of a scope are its directories.
+			for _, dependency := range packages.dependencyNames {
+				if member, ok := strings.CutPrefix(dependency, packageName+"/"); ok {
+					result.add(moduleCompletionNameAndKind{name: member, kind: moduleCompletionKindDirectory})
+				}
+			}
+			return
+		}
+		packageName += "/" + scopedName
+	}
+
+	// The fragment is already a directory, which getCompletionEntriesForDirectoryFragment would
+	// otherwise cut down to its parent.
+	if subpath != "" && !tspath.HasTrailingDirectorySeparator(subpath) {
+		subpath += "/"
+	}
+	if packageDirectory, ok := packages.packageDirectory(packageName); ok {
+		l.getCompletionEntriesForDirectoryFragment(subpath, packageDirectory, extensionOptions, program, false /*moduleSpecifierIsRelative*/, "", result)
+	}
 }
 
 func (l *LanguageService) getExtensionOptions(
@@ -2359,7 +2506,7 @@ func (l *LanguageService) getTripleSlashReferenceCompletions(
 	case "types":
 		extensionOptions := l.getExtensionOptions(compilerOptions, referenceKindModuleSpecifier, file, core.ResolutionModeNone, nil /*checker*/)
 		result := &moduleCompletionNameAndKindSet{names: make(map[string]moduleCompletionNameAndKind)}
-		l.getCompletionEntriesFromTypings(program, scriptDirectory, getFragmentDirectory(toComplete), extensionOptions, result)
+		l.getCompletionEntriesFromTypings(program, scriptDirectory, newPnpScriptPackages(program, scriptDirectory), getFragmentDirectory(toComplete), extensionOptions, result)
 		names = slices.Collect(maps.Values(result.names))
 	}
 	// Triple-slash directive values cannot contain their own quote character.

@@ -106,9 +106,11 @@ func (v *View) SearchByExportID(id ExportID) []*Export {
 
 func (v *View) search(searchFn func(*RegistryBucket) []*Export) []*Export {
 	var results []*Export
+	fromPnp := importsFromPnp(v.registry.pnpApi, v.importingFile.FileName().AsString())
 
-	if bucket, ok := v.registry.projects[v.projectID]; ok {
-		exports := searchFn(bucket)
+	projectBucket, hasProjectBucket := v.registry.projects[v.projectID]
+	if hasProjectBucket {
+		exports := searchFn(projectBucket)
 		results = slices.Grow(results, len(exports))
 		for _, e := range exports {
 			if e.ModuleID.IsFile(v.importingFile.PathKey()) {
@@ -137,36 +139,39 @@ func (v *View) search(searchFn func(*RegistryBucket) []*Export) []*Export {
 		return nil, false
 	})
 	// If we found at least one package.json, also include packages directly imported by the project
-	if allowedPackages != nil {
-		if bucket, ok := v.registry.projects[v.projectID]; ok {
-			allowedPackages = allowedPackages.UnionedWith(bucket.ResolvedPackageNames)
-		}
+	if allowedPackages != nil && hasProjectBucket {
+		allowedPackages = allowedPackages.UnionedWith(projectBucket.ResolvedPackageNames)
 	}
 
 	excludePackages := &collections.Set[string]{}
-	v.importingFile.PathKey().Parent().ForEachAncestorDirectory(func(dirPath tspath.PathKey) (result any, stop bool) {
-		if nodeModulesBucket, ok := v.registry.nodeModules[dirPath]; ok {
-			exports := searchFn(nodeModulesBucket)
-			results = slices.Grow(results, len(exports))
-			for _, e := range exports {
-				// Exclude packages found in lower node_modules (shadowing)
-				if excludePackages.Has(e.PackageName) {
+	forEachImportableBucket(v.importingFile.PathKey().Parent(), fromPnp, v.registry.bucketAt, func(dirPath tspath.PathKey, pnpPackage bool) bool {
+		nodeModulesBucket := v.registry.nodeModules[dirPath]
+		exports := searchFn(nodeModulesBucket)
+		results = slices.Grow(results, len(exports))
+		for _, e := range exports {
+			// Exclude packages found in lower node_modules (shadowing)
+			if excludePackages.Has(e.PackageName) {
+				continue
+			}
+			// If allowedPackages is nil, no package.json was found, so include all packages.
+			// Otherwise, only include packages that are dependencies or directly imported.
+			if allowedPackages != nil && !allowedPackages.Has(e.PackageName) {
+				continue
+			}
+			// The project bucket already offers the dependencies that the program imports.
+			if pnpPackage && hasProjectBucket {
+				if _, ok := projectBucket.Paths[e.Path]; ok {
 					continue
 				}
-				// If allowedPackages is nil, no package.json was found, so include all packages.
-				// Otherwise, only include packages that are dependencies or directly imported.
-				if allowedPackages != nil && !allowedPackages.Has(e.PackageName) {
-					continue
-				}
-				results = append(results, e)
 			}
-
-			// As we go up the directory tree, exclude packages found in lower node_modules
-			for pkgName := range nodeModulesBucket.PackageFiles {
-				excludePackages.Add(pkgName)
-			}
+			results = append(results, e)
 		}
-		return nil, false
+
+		// As we go up the directory tree, exclude packages found in lower node_modules
+		for pkgName := range nodeModulesBucket.PackageFiles {
+			excludePackages.Add(pkgName)
+		}
+		return false
 	})
 	return results
 }

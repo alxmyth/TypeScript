@@ -3,6 +3,9 @@ package autoimport_test
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/TypeScript/tsc/internal/bundled"
@@ -13,11 +16,13 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/ls/lsconv"
 	"github.com/microsoft/TypeScript/tsc/internal/ls/lsutil"
 	"github.com/microsoft/TypeScript/tsc/internal/lsp/lsproto"
+	"github.com/microsoft/TypeScript/tsc/internal/pnp"
 	"github.com/microsoft/TypeScript/tsc/internal/project"
 	"github.com/microsoft/TypeScript/tsc/internal/testutil/autoimporttestutil"
 	"github.com/microsoft/TypeScript/tsc/internal/testutil/contentmappertest"
 	"github.com/microsoft/TypeScript/tsc/internal/testutil/projecttestutil"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
+	"github.com/microsoft/TypeScript/tsc/internal/vfs/pnpvfs"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/vfstest"
 	"gotest.tools/v3/assert"
 )
@@ -1304,4 +1309,185 @@ func TestUnsavedExportAfterAutoImportsComputed(t *testing.T) {
 	stats := autoImportStats(t, session)
 	bucket := singleBucket(t, stats.ProjectBuckets)
 	assert.Assert(t, bucket.ExportCount > 0, "exporter.ts exports should be indexed: %+v", bucket)
+}
+
+const pnpProjectRoot = "/home/src/pnp-project"
+
+// pnpManifest returns a PnP manifest in which the app workspace depends on dep-a at
+// depAReference, on the lib workspace and on dev-only. The root workspace depends on root-only.
+func pnpManifest(depAReference string) string {
+	return `{
+  "dependencyTreeRoots": [
+    {"name": "project", "reference": "workspace:."},
+    {"name": "app", "reference": "workspace:packages/app"},
+    {"name": "lib", "reference": "workspace:packages/lib"}
+  ],
+  "ignorePatternData": null,
+  "enableTopLevelFallback": false,
+  "fallbackPool": [],
+  "fallbackExclusionList": [],
+  "packageRegistryData": [
+    ["project", [["workspace:.", {"packageLocation": "./", "packageDependencies": [["project", "workspace:."], ["root-only", "npm:1.0.0"]]}]]],
+    ["app", [["workspace:packages/app", {"packageLocation": "./packages/app/", "packageDependencies": [
+      ["app", "workspace:packages/app"], ["dep-a", "` + depAReference + `"], ["lib", "workspace:packages/lib"], ["dev-only", "npm:1.0.0"]
+    ]}]]],
+    ["lib", [["workspace:packages/lib", {"packageLocation": "./packages/lib/", "packageDependencies": [["lib", "workspace:packages/lib"]]}]]],
+    ["dep-a", [
+      ["npm:1.0.0", {"packageLocation": "./.yarn/cache/dep-a-npm-1.0.0-a/node_modules/dep-a/", "packageDependencies": [["dep-a", "npm:1.0.0"]]}],
+      ["npm:2.0.0", {"packageLocation": "./.yarn/cache/dep-a-npm-2.0.0-b/node_modules/dep-a/", "packageDependencies": [["dep-a", "npm:2.0.0"]]}]
+    ]],
+    ["dev-only", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/dev-only-npm-1.0.0-d/node_modules/dev-only/", "packageDependencies": [["dev-only", "npm:1.0.0"]]}]]],
+    ["root-only", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/root-only-npm-1.0.0-r/node_modules/root-only/", "packageDependencies": [["root-only", "npm:1.0.0"]]}]]]
+  ]
+}`
+}
+
+func pnpRegistryFiles() map[string]any {
+	cache := pnpProjectRoot + "/.yarn/cache"
+	return map[string]any{
+		pnpProjectRoot + "/.pnp.cjs":                                         "module.exports = {};\n",
+		pnpProjectRoot + "/.pnp.data.json":                                   pnpManifest("npm:1.0.0"),
+		pnpProjectRoot + "/package.json":                                     `{"name": "project", "workspaces": ["packages/*"], "dependencies": {"root-only": "1.0.0"}}`,
+		pnpProjectRoot + "/packages/app/package.json":                        `{"name": "app", "dependencies": {"dep-a": "1.0.0", "lib": "workspace:^"}, "devDependencies": {"dev-only": "1.0.0"}}`,
+		pnpProjectRoot + "/packages/app/tsconfig.json":                       `{"compilerOptions": {"module": "esnext", "moduleResolution": "bundler", "strict": true}, "include": ["src"]}`,
+		pnpProjectRoot + "/packages/app/src/index.ts":                        "export {};\n",
+		pnpProjectRoot + "/packages/lib/package.json":                        `{"name": "lib", "types": "./index.d.ts"}`,
+		pnpProjectRoot + "/packages/lib/index.d.ts":                          "export declare const libValue: number;\n",
+		cache + "/dep-a-npm-1.0.0-a/node_modules/dep-a/package.json":         `{"name": "dep-a", "version": "1.0.0", "types": "./index.d.ts"}`,
+		cache + "/dep-a-npm-1.0.0-a/node_modules/dep-a/index.d.ts":           "export declare const depA1: number;\n",
+		cache + "/dep-a-npm-2.0.0-b/node_modules/dep-a/package.json":         `{"name": "dep-a", "version": "2.0.0", "types": "./index.d.ts"}`,
+		cache + "/dep-a-npm-2.0.0-b/node_modules/dep-a/index.d.ts":           "export declare const depA2: number;\nexport declare const depA2Extra: number;\n",
+		cache + "/dev-only-npm-1.0.0-d/node_modules/dev-only/package.json":   `{"name": "dev-only", "types": "./index.d.ts"}`,
+		cache + "/dev-only-npm-1.0.0-d/node_modules/dev-only/index.d.ts":     "export declare const devOnly: number;\n",
+		cache + "/root-only-npm-1.0.0-r/node_modules/root-only/package.json": `{"name": "root-only", "types": "./index.d.ts"}`,
+		cache + "/root-only-npm-1.0.0-r/node_modules/root-only/index.d.ts":   "export declare const rootOnly: number;\n",
+	}
+}
+
+// setupPnpSession starts a session on files the way the language server does when it finds
+// a PnP manifest.
+func setupPnpSession(t *testing.T, files map[string]any) (*project.Session, *projecttestutil.SessionUtils) {
+	t.Helper()
+	init, utils := projecttestutil.GetSessionInitOptions(files, nil, &projecttestutil.TypingsInstallerOptions{})
+	init.PnpApi = pnp.InitPnpApi(init.FS, pnpProjectRoot)
+	if init.PnpApi == nil {
+		t.Fatal("no PnP manifest found")
+	}
+	init.FS = pnpvfs.From(init.FS)
+	session := project.NewSession(init)
+	t.Cleanup(session.Close)
+	return session, utils
+}
+
+func bucketNamed(t *testing.T, buckets []autoimport.BucketStats, name string) autoimport.BucketStats {
+	t.Helper()
+	for _, bucket := range buckets {
+		if bucket.Name == name {
+			return bucket
+		}
+	}
+	t.Fatalf("no bucket %s in %+v", name, buckets)
+	return autoimport.BucketStats{}
+}
+
+func sortedNames(names *collections.Set[string]) []string {
+	return slices.Sorted(maps.Keys(names.Keys()))
+}
+
+func TestPnpRegistryBuckets(t *testing.T) {
+	t.Parallel()
+	const appDirectory = pnpProjectRoot + "/packages/app"
+	indexURI := lsproto.DocumentUri("file://" + appDirectory + "/src/index.ts")
+
+	t.Run("builds the bucket of the package that owns the file from its dependencies", func(t *testing.T) {
+		t.Parallel()
+		session, _ := setupPnpSession(t, pnpRegistryFiles())
+		ctx := context.Background()
+		session.DidOpenFile(ctx, indexURI, 1, "export {};\n", lsproto.LanguageKindTypeScript)
+		_, err := session.GetCurrentLanguageServiceWithAutoImports(ctx, indexURI)
+		assert.NilError(t, err)
+
+		stats := autoImportStats(t, session)
+		app := bucketNamed(t, stats.NodeModulesBuckets, appDirectory)
+		assert.Equal(t, app.State.Dirty(), false)
+		// devDependencies that nothing imports are left out, as in node_modules buckets.
+		assert.DeepEqual(t, sortedNames(app.DependencyNames), []string{"dep-a", "lib"})
+		assert.DeepEqual(t, sortedNames(app.PackageNames), []string{"dep-a", "lib"})
+		assert.Equal(t, app.ExportCount, 2)
+		// The root workspace has a bucket, but the app does not import its dependencies.
+		root := bucketNamed(t, stats.NodeModulesBuckets, pnpProjectRoot)
+		assert.Equal(t, root.State.Dirty(), true)
+		assert.Equal(t, root.ExportCount, 0)
+		assert.Equal(t, len(stats.NodeModulesBuckets), 2)
+	})
+
+	// The manifest spells package locations from its real folder, and the project is opened
+	// through a symlink to it.
+	t.Run("builds the bucket of a package reached through a symlink", func(t *testing.T) {
+		t.Parallel()
+		const realRoot = "/home/src/real-project"
+		files := map[string]any{pnpProjectRoot: vfstest.Symlink(realRoot)}
+		for name, content := range pnpRegistryFiles() {
+			files[realRoot+strings.TrimPrefix(name, pnpProjectRoot)] = content
+		}
+		session, _ := setupPnpSession(t, files)
+		ctx := context.Background()
+		session.DidOpenFile(ctx, indexURI, 1, "export {};\n", lsproto.LanguageKindTypeScript)
+		_, err := session.GetCurrentLanguageServiceWithAutoImports(ctx, indexURI)
+		assert.NilError(t, err)
+
+		app := bucketNamed(t, autoImportStats(t, session).NodeModulesBuckets, appDirectory)
+		assert.DeepEqual(t, sortedNames(app.PackageNames), []string{"dep-a", "lib"})
+		assert.Equal(t, app.ExportCount, 2)
+	})
+
+	t.Run("rebuilds after the manifest changes", func(t *testing.T) {
+		t.Parallel()
+		session, utils := setupPnpSession(t, pnpRegistryFiles())
+		ctx := context.Background()
+		session.DidOpenFile(ctx, indexURI, 1, "export {};\n", lsproto.LanguageKindTypeScript)
+		_, err := session.GetCurrentLanguageServiceWithAutoImports(ctx, indexURI)
+		assert.NilError(t, err)
+
+		// The dependency names stay the same, but dep-a resolves to its version 2.
+		assert.NilError(t, utils.FS().WriteFile(tspath.RootedFilePathFromAbsolute(pnpProjectRoot+"/.pnp.data.json"), pnpManifest("npm:2.0.0")))
+		session.DidChangeWatchedFiles(ctx, []*lsproto.FileEvent{
+			{Type: lsproto.FileChangeTypeChanged, Uri: lsproto.DocumentUri("file://" + pnpProjectRoot + "/.pnp.cjs")},
+		})
+		_, err = session.GetLanguageService(ctx, indexURI)
+		assert.NilError(t, err)
+		assert.Equal(t, bucketNamed(t, autoImportStats(t, session).NodeModulesBuckets, appDirectory).State.Dirty(), true)
+
+		_, err = session.GetCurrentLanguageServiceWithAutoImports(ctx, indexURI)
+		assert.NilError(t, err)
+		app := bucketNamed(t, autoImportStats(t, session).NodeModulesBuckets, appDirectory)
+		assert.Equal(t, app.State.Dirty(), false)
+		assert.Equal(t, app.ExportCount, 3)
+	})
+
+	t.Run("updates a workspace dependency when its files change", func(t *testing.T) {
+		t.Parallel()
+		session, _ := setupPnpSession(t, pnpRegistryFiles())
+		ctx := context.Background()
+		session.DidOpenFile(ctx, indexURI, 1, "export {};\n", lsproto.LanguageKindTypeScript)
+		_, err := session.GetCurrentLanguageServiceWithAutoImports(ctx, indexURI)
+		assert.NilError(t, err)
+
+		libURI := lsproto.DocumentUri("file://" + pnpProjectRoot + "/packages/lib/index.d.ts")
+		session.DidOpenFile(ctx, libURI, 1, "export declare const libValue: number;\n", lsproto.LanguageKindTypeScript)
+		session.DidChangeFile(ctx, libURI, 2, []lsproto.TextDocumentContentChangePartialOrWholeDocument{
+			{WholeDocument: &lsproto.TextDocumentContentChangeWholeDocument{Text: "export declare const libValue: number;\nexport declare const libOther: number;\n"}},
+		})
+		_, err = session.GetLanguageService(ctx, indexURI)
+		assert.NilError(t, err)
+		app := bucketNamed(t, autoImportStats(t, session).NodeModulesBuckets, appDirectory)
+		assert.Equal(t, app.State.Dirty(), true)
+		assert.DeepEqual(t, sortedNames(app.State.DirtyPackages()), []string{"lib"})
+
+		_, err = session.GetCurrentLanguageServiceWithAutoImports(ctx, indexURI)
+		assert.NilError(t, err)
+		app = bucketNamed(t, autoImportStats(t, session).NodeModulesBuckets, appDirectory)
+		assert.Equal(t, app.State.Dirty(), false)
+		assert.Equal(t, app.ExportCount, 3)
+	})
 }
