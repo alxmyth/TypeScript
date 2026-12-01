@@ -1271,6 +1271,11 @@ func (l *LanguageService) getCompletionEntriesForPnpDependencies(
 		packageName += "/" + scopedName
 	}
 
+	// The fragment is already a directory, which getCompletionEntriesForDirectoryFragment would
+	// otherwise cut down to its parent.
+	if subpath != "" && !tspath.HasTrailingDirectorySeparator(subpath) {
+		subpath += "/"
+	}
 	if packageDirectory, ok := packages.packageDirectory(packageName); ok {
 		l.getCompletionEntriesForDirectoryFragment(subpath, packageDirectory, extensionOptions, program, false /*moduleSpecifierIsRelative*/, "", result)
 	}

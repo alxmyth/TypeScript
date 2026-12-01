@@ -145,6 +145,10 @@ export declare const helper: number;
 // @noOpen: true
 export declare const one: number;
 
+// @filename: /.yarn/cache/@scope-one-npm-1.0.0-o/node_modules/@scope/one/sub/inner.d.ts
+// @noOpen: true
+export declare const inner: number;
+
 // @filename: /.yarn/cache/@scope-two-npm-1.0.0-w/node_modules/@scope/two/package.json
 // @noOpen: true
 { "name": "@scope/two", "types": "./index.d.ts" }
@@ -177,7 +181,9 @@ export declare const extra: number;
 import {} from "/*packages*/";
 import {} from "dep-a//*exports*/";
 import {} from "dep-b//*directory*/";
+import {} from "dep-b/lib/hel/*subdirectory*/";
 import {} from "@scope//*scope*/";
+import {} from "@scope/one/sub/in/*scopedSubdirectory*/";
 import {} from "dep-c//*typings*/";
 `
 	file := func(label string, detail string) *lsproto.CompletionItem {
@@ -197,6 +203,10 @@ import {} from "dep-c//*typings*/";
 		{"packages", &fourslash.CompletionsExpectedItems{Unsorted: []fourslash.CompletionsExpectedItem{
 			module("dep-a"), module("dep-b"), module("@scope/one"), module("@scope/two"), module("dep-c"),
 		}}},
+		// The typed part of a path names a directory of the package, not its root.
+		// The typed basename gives these items a text edit, so only their labels are compared.
+		{"subdirectory", &fourslash.CompletionsExpectedItems{Unsorted: []fourslash.CompletionsExpectedItem{"helper"}}},
+		{"scopedSubdirectory", &fourslash.CompletionsExpectedItems{Unsorted: []fourslash.CompletionsExpectedItem{"inner"}}},
 		{"exports", &fourslash.CompletionsExpectedItems{Unsorted: []fourslash.CompletionsExpectedItem{
 			file("feature", "feature.d.ts"),
 		}}},
