@@ -220,6 +220,9 @@ func TestPnpVfs_VirtualPathHandling(t *testing.T) {
 		"package.json",
 	})
 	assert.DeepEqual(t, entries.Directories, []string(nil))
+
+	assert.Equal(t, ResolveVirtual("/project/packages/subfolder/__virtual__/packageA-virtual-123456/1/packageA/package.json"), "/project/packages/packageA/package.json")
+	assert.Equal(t, ResolveVirtual("/project/packages/packageA/package.json"), "/project/packages/packageA/package.json")
 }
 
 func TestPnpVfs_RealpathOfArchiveRoot(t *testing.T) {

@@ -158,6 +158,13 @@ func getMatchingFS(pnpFS *pnpFS, path string) (vfs.FS, string, string) {
 	return iovfs.From(usedReader, tspath.CaseSensitive), internalPath, zipPath
 }
 
+// ResolveVirtual returns the path that path maps to if it lies in a Yarn virtual folder, as
+// Yarn's VirtualFS.resolveVirtual does, and any other path unchanged.
+func ResolveVirtual(path string) string {
+	realPath, _, _ := resolveVirtual(path)
+	return realPath
+}
+
 // Virtual paths are used to make different paths resolve to the same real file or folder, which is necessary in some cases when PnP is enabled
 // See https://yarnpkg.com/advanced/lexicon#virtual-package and https://yarnpkg.com/advanced/pnpapi#resolvevirtual for more details
 func resolveVirtual(path string) (realPath string, hash string, basePath string) {
