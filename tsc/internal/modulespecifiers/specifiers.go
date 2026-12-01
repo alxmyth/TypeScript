@@ -786,16 +786,6 @@ func tryGetModuleNameAsPnpPackage(
 	if !ok {
 		return ""
 	}
-	// subpath returns the path of a file or directory of the package relative to its root:
-	// "" for the root itself and "/sub/path" below it.
-	packageRootPrefix := tspath.EnsureTrailingDirectorySeparator(packageRootDirectory.AsString())
-	subpath := func(path string) string {
-		if rest, ok := strings.CutPrefix(path, packageRootPrefix); ok {
-			return "/" + rest
-		}
-		return ""
-	}
-
 	// Simplify the full file path to something that can be resolved by Node.
 	preferences := getModuleSpecifierPreferences(userPreferences, host, options, importingSourceFile, "")
 	allowedEndings := preferences.getAllowedEndingsInPreferredOrder(core.ResolutionModeNone)
@@ -807,11 +797,15 @@ func tryGetModuleNameAsPnpPackage(
 		directory := packageRootDirectory
 		relativeComponents := strings.Split(packageRelativePath.AsString(), "/")
 		for i := 0; ; i++ {
+			directorySubpath, ok := pnpPackageSubpath(packageRootDirectory, directory.AsString())
+			if !ok {
+				return ""
+			}
 			// If the module could be imported by a directory name, use that directory's name
 			pkgJsonResults := tryDirectoryWithPackageJson(
 				directory,
 				packageRootDirectory,
-				pnpPackageName+subpath(directory.AsString()),
+				pnpPackageName+directorySubpath,
 				pathObj,
 				importingSourceFile,
 				host,
@@ -851,8 +845,26 @@ func tryGetModuleNameAsPnpPackage(
 		return ""
 	}
 
+	specifierSubpath, ok := pnpPackageSubpath(packageRootDirectory, moduleSpecifier)
+	if !ok {
+		return ""
+	}
 	// If the module was found in @types, get the actual Node package name
-	return tspath.ToModuleSpecifier(module.GetPackageNameFromTypesPackageName(pnpPackageName + subpath(moduleSpecifier)))
+	return tspath.ToModuleSpecifier(module.GetPackageNameFromTypesPackageName(pnpPackageName + specifierSubpath))
+}
+
+// pnpPackageSubpath returns the path of a file or directory of a PnP package relative to the
+// package's root: "" for the root itself and "/sub/path" below it. It returns false for a path
+// outside the package, which the package's name cannot reach.
+func pnpPackageSubpath(packageRootDirectory tspath.RootedDirectoryPath, path string) (string, bool) {
+	root := packageRootDirectory.AsString()
+	if path == root {
+		return "", true
+	}
+	if rest, ok := strings.CutPrefix(path, tspath.EnsureTrailingDirectorySeparator(root)); ok {
+		return "/" + rest, true
+	}
+	return "", false
 }
 
 func tryGetModuleNameAsNodeModule(
