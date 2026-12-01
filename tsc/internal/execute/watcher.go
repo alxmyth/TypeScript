@@ -81,6 +81,9 @@ type Watcher struct {
 
 	sourceFileCache *collections.SyncMap[tspath.PathKey, *cachedSourceFile]
 
+	// pnpManifest holds the Yarn PnP API that builds resolve modules with, or is nil without PnP.
+	pnpManifest *watchmanager.PnpManifest
+
 	wm              *watchmanager.WatchManager
 	seenFiles       *collections.Set[tspath.PathKey] // all build dependencies (for event filtering)
 	seenDirectories collections.Set[tspath.PathKey]
@@ -115,6 +118,7 @@ func createWatcher(
 ) *Watcher {
 	caseSensitivity := sys.FS().CaseSensitivity()
 	wm := watchmanager.NewWatchManager(sys.Writer(), sys.FS().DirectoryExists, caseSensitivity)
+	wm.Pnp = sys.PnpApi() != nil
 	if t, ok := testing.(watchmanager.CommandLineTestingWithWatchBackend); ok {
 		wm.SetBackend(t.WatchBackend())
 	}
@@ -128,6 +132,7 @@ func createWatcher(
 		reportWatchStatus:              tsc.CreateWatchStatusReporter(sys, configParseResult.Locale(), configParseResult.CompilerOptions(), testing),
 		testing:                        testing,
 		sourceFileCache:                &collections.SyncMap[tspath.PathKey, *cachedSourceFile]{},
+		pnpManifest:                    watchmanager.NewPnpManifest(sys.FS(), sys.PnpApi()),
 		wm:                             wm,
 	}
 	if configParseResult.ConfigFile != nil {
@@ -148,7 +153,7 @@ func (w *Watcher) start(ctx context.Context) {
 		w.sys.FS(),
 		w.sys.DefaultLibraryPath(),
 		w.extendedConfigCache,
-		w.sys.PnpApi(),
+		w.pnpManifest.Api(),
 		getTraceFromSys(w.sys, w.config.Locale(), w.testing),
 		w.contentMapperProject,
 	)
@@ -172,6 +177,11 @@ func (w *Watcher) start(ctx context.Context) {
 		w.wm.ForceOverflow()
 	}
 	w.wm.Unlock()
+
+	// No watch existed during the first build, so a manifest that Yarn wrote meanwhile raised no event.
+	if w.pnpManifest.Changed(w.sys.FS()) {
+		w.DoCycle(ctx)
+	}
 
 	if w.testing == nil {
 		// The content mapper host closes itself when ctx is cancelled (see contentmapper.New).
@@ -259,6 +269,11 @@ func (w *Watcher) computeDesiredWatches(seenFilePaths []tspath.RootedPath) map[t
 	for dir, recursive := range resolvedDirs {
 		coverage.Set(dir, recursive)
 	}
+	// Yarn rewrites the PnP manifest on every install, which can change how any import resolves. A recursive watch, say
+	// on the folder around the Yarn project, may already see it.
+	if dir := w.pnpManifest.Dir(); dir != "" && !coverage.Covered(dir) {
+		coverage.Set(dir, false)
+	}
 	programFiles := w.program.GetProgram().FilesByPath()
 	caseSensitivity := w.caseSensitivity()
 	rootFiles := collections.NewSetFromItems(core.Map(w.config.FileNames(), func(fileName tspath.RootedFilePath) tspath.PathKey {
@@ -302,6 +317,12 @@ func (w *Watcher) DoCycle(ctx context.Context) {
 	changedPaths, overflow := w.wm.DrainEvents()
 	hasEvents := len(changedPaths) > 0 || overflow
 
+	pnpManifestChanged := w.pnpManifest.Update(w.sys.FS(), w.sys.Writer()) != ""
+	if pnpManifestChanged {
+		// Any import may now resolve differently, and the program does not record which resolutions went through the
+		// manifest.
+		w.forceFullRebuild = true
+	}
 	if w.recheckTsConfig(w.contentMapperManifestChanged(changedPaths)) {
 		return
 	}
@@ -363,7 +384,7 @@ func (w *Watcher) DoCycle(ctx context.Context) {
 					return
 				}
 			}
-		} else {
+		} else if !pnpManifestChanged {
 			if w.wm.DebugLog != nil {
 				fmt.Fprintf(w.wm.DebugLog, "[watch] DoCycle: %d event(s) not relevant to compilation, skipping rebuild\n", eventCount)
 			}
@@ -381,8 +402,8 @@ func (w *Watcher) DoCycle(ctx context.Context) {
 		w.sourceFileCache = &collections.SyncMap[tspath.PathKey, *cachedSourceFile]{}
 		w.watchSetDirty = true
 		w.forceFullRebuild = true
-	} else if !hasEvents && !w.configModified {
-		// No events and no config change
+	} else if !hasEvents && !w.configModified && !pnpManifestChanged {
+		// No events, no config change and no new manifest
 		if w.wm.DebugLog != nil {
 			fmt.Fprintf(w.wm.DebugLog, "[watch] DoCycle: no events, skipping\n")
 		}
@@ -474,7 +495,7 @@ func (w *Watcher) doBuild(ctx context.Context) error {
 			cached,
 			w.sys.DefaultLibraryPath(),
 			w.extendedConfigCache,
-			w.sys.PnpApi(),
+			w.pnpManifest.Api(),
 			getTraceFromSys(w.sys, w.config.Locale(), w.testing),
 			w.contentMapperProject,
 		)
@@ -516,7 +537,7 @@ func (w *Watcher) doBuild(ctx context.Context) error {
 		tfs,
 		w.sys.DefaultLibraryPath(),
 		w.extendedConfigCache,
-		w.sys.PnpApi(),
+		w.pnpManifest.Api(),
 		getTraceFromSys(w.sys, w.config.Locale(), w.testing),
 		w.contentMapperProject,
 	)
@@ -568,12 +589,20 @@ func (w *Watcher) doBuild(ctx context.Context) error {
 	seenSlice := tfs.SeenFiles.ToSlice()
 	w.seenFiles = collections.NewSetWithSizeHint[tspath.PathKey](len(seenSlice))
 	w.seenDirectories.Clear()
-	for _, p := range seenSlice {
-		path := caseSensitivity.PathKey(p)
+	addSeen := func(path tspath.PathKey) {
 		w.seenFiles.Add(path)
 		for dir := path.Parent(); ; dir = dir.Parent() {
 			if !w.seenDirectories.AddIfAbsent(dir) {
 				break
+			}
+		}
+	}
+	for _, p := range seenSlice {
+		addSeen(caseSensitivity.PathKey(p))
+		// Events name the file on disk, not the __virtual__ path through which the program reached it.
+		if w.wm.Pnp {
+			if physical, mutable := watchmanager.PhysicalPath(p); mutable && physical != p {
+				addSeen(caseSensitivity.PathKey(physical))
 			}
 		}
 	}
@@ -827,7 +856,7 @@ func (w *Watcher) recheckTsConfig(force bool) bool {
 
 func (w *Watcher) parseConfigFile() *tsoptions.ParsedCommandLine {
 	extendedConfigCache := &tsc.ExtendedConfigCache{}
-	configParseResult, errors := tsoptions.GetParsedCommandLineOfConfigFile(w.configFileName, w.compilerOptionsFromCommandLine, w.commandLineRaw, tsoptions.NewDefaultParseConfigHost(w.sys.FS(), w.sys.PnpApi()), extendedConfigCache)
+	configParseResult, errors := tsoptions.GetParsedCommandLineOfConfigFile(w.configFileName, w.compilerOptionsFromCommandLine, w.commandLineRaw, tsoptions.NewDefaultParseConfigHost(w.sys.FS(), w.pnpManifest.Api()), extendedConfigCache)
 	if len(errors) > 0 {
 		for _, e := range errors {
 			w.reportDiagnostic(e)

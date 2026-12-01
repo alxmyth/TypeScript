@@ -442,15 +442,16 @@ func (s *Session) DidChangeWatchedFiles(ctx context.Context, changes []*lsproto.
 		case lsproto.FileChangeTypeCreated:
 			kind = FileChangeKindWatchCreate
 		case lsproto.FileChangeTypeChanged:
-			if s.pnpApi != nil && pnp.IsPnpLoaderFile(change.Uri.FileName().AsString()) {
-				kind = FileChangeKindPnpInstall
-			} else {
-				kind = FileChangeKindWatchChange
-			}
+			kind = FileChangeKindWatchChange
 		case lsproto.FileChangeTypeDeleted:
 			kind = FileChangeKindWatchDelete
 		default:
 			continue // Ignore unknown change types.
+		}
+		// An install writes .pnp.cjs, or only .pnp.data.json when the loader does not inline the data. A client may
+		// report a file that was replaced as created.
+		if s.pnpApi != nil && kind != FileChangeKindWatchDelete && pnp.IsPnpManifestFile(change.Uri.FileName().AsString()) {
+			kind = FileChangeKindPnpInstall
 		}
 		fileChanges = append(fileChanges, FileChange{
 			Kind: kind,
@@ -1677,13 +1678,11 @@ func (s *Session) updateWatches(oldSnapshot *Snapshot, newSnapshot *Snapshot) er
 			errors = append(errors, s.updateWatch(ctx, nil, addedProject.programFilesWatch)...)
 			errors = append(errors, s.updateWatch(ctx, nil, addedProject.typingsWatch)...)
 			errors = append(errors, s.updateWatch(ctx, nil, addedProject.contentMapperWatch)...)
-			errors = append(errors, s.updateWatch(ctx, nil, addedProject.pnpManifestWatch)...)
 		},
 		func(_ ID, removedProject *Project) {
 			errors = append(errors, s.updateWatch(ctx, removedProject.programFilesWatch, nil)...)
 			errors = append(errors, s.updateWatch(ctx, removedProject.typingsWatch, nil)...)
 			errors = append(errors, s.updateWatch(ctx, removedProject.contentMapperWatch, nil)...)
-			errors = append(errors, s.updateWatch(ctx, removedProject.pnpManifestWatch, nil)...)
 		},
 		func(_ ID, oldProject, newProject *Project) {
 			if oldProject.programFilesWatch.ID() != newProject.programFilesWatch.ID() {
@@ -1705,13 +1704,6 @@ func (s *Session) updateWatches(oldSnapshot *Snapshot, newSnapshot *Snapshot) er
 			} else if s.watches.IsPending(newProject.contentMapperWatch.ID()) {
 				errors = append(errors, s.updateWatch(ctx, nil, newProject.contentMapperWatch)...)
 			}
-			if oldProject.pnpManifestWatch.ID() != newProject.pnpManifestWatch.ID() {
-				errors = append(errors, s.updateWatch(ctx, oldProject.pnpManifestWatch, newProject.pnpManifestWatch)...)
-			} else {
-				if s.watches.IsPending(newProject.pnpManifestWatch.ID()) {
-					errors = append(errors, s.updateWatch(ctx, nil, newProject.pnpManifestWatch)...)
-				}
-			}
 		},
 	)
 
@@ -1721,6 +1713,11 @@ func (s *Session) updateWatches(oldSnapshot *Snapshot, newSnapshot *Snapshot) er
 		if s.watches.IsPending(newSnapshot.autoImportsWatch.ID()) {
 			errors = append(errors, s.updateWatch(ctx, nil, newSnapshot.autoImportsWatch)...)
 		}
+	}
+	if oldSnapshot.pnpManifestWatch.ID() != newSnapshot.pnpManifestWatch.ID() {
+		errors = append(errors, s.updateWatch(ctx, oldSnapshot.pnpManifestWatch, newSnapshot.pnpManifestWatch)...)
+	} else if s.watches.IsPending(newSnapshot.pnpManifestWatch.ID()) {
+		errors = append(errors, s.updateWatch(ctx, nil, newSnapshot.pnpManifestWatch)...)
 	}
 
 	if len(errors) > 0 {

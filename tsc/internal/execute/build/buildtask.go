@@ -75,6 +75,8 @@ type BuildTask struct {
 	isInitialCycle     bool
 	downStreamUpdateMu sync.Mutex
 	dirty              bool
+	// pnpManifestChange is the Yarn PnP manifest file whose change requires a rebuild in watch mode, if any.
+	pnpManifestChange tspath.RootedFilePath
 
 	contentMapperProjectOnce sync.Once
 	contentMapperProject     contentmapper.Project
@@ -314,6 +316,9 @@ func (t *BuildTask) compileAndEmit(ctx context.Context, orchestrator *Orchestrat
 		return
 	}
 	t.result.buildKind = buildKindProgram
+	// The program was built with the current PnP manifest. A build that was cancelled before this point keeps the
+	// flag, so that a later cycle still rebuilds the project, whose outputs cannot show that the manifest changed.
+	t.pnpManifestChange = ""
 	if result.Status == tsc.ExitStatusDiagnosticsPresent_OutputsSkipped || result.Status == tsc.ExitStatusDiagnosticsPresent_OutputsGenerated {
 		t.status = &upToDateStatus{kind: upToDateStatusTypeBuildErrors}
 	} else {
@@ -417,6 +422,9 @@ func (t *BuildTask) getUpToDateStatus(ctx context.Context, orchestrator *Orchest
 
 	// Check the build info
 	buildInfoPath := t.resolved.GetBuildInfoFileName()
+	if manifest := t.pnpManifestChange; manifest != "" {
+		return &upToDateStatus{kind: upToDateStatusTypeInputFileNewer, data: &inputOutputName{manifest.AsPath(), buildInfoPath}}
+	}
 	getBuildInfoDirectory := core.Memoize(func() tspath.RootedDirectoryPath {
 		return buildInfoPath.Directory()
 	})

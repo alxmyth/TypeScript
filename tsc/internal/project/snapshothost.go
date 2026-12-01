@@ -156,7 +156,7 @@ func (s *SnapshotHost) CloneSnapshotWithAutoImports(ctx context.Context, baseSna
 
 func (s *SnapshotHost) newRootSnapshot(id uint64, relativePatternSupport bool) *Snapshot {
 	fileSystem := newOverlayFS(s.fs, nil, s.options.PositionEncoding)
-	return s.newSnapshot(
+	snapshot := s.newSnapshot(
 		id,
 		&SnapshotFS{
 			caseSensitivity: s.caseSensitivity,
@@ -183,6 +183,15 @@ func (s *SnapshotHost) newRootSnapshot(id uint64, relativePatternSupport bool) *
 		),
 		s.pnpApi,
 	)
+	if s.pnpApi != nil {
+		snapshot.pnpManifestWatch = NewWatchedFiles(
+			"pnp manifest files",
+			lsproto.WatchKindCreate|lsproto.WatchKindChange|lsproto.WatchKindDelete,
+			relativePatternSupport,
+			pnpManifestGlobMapper(s.options.CurrentDirectory, s.caseSensitivity),
+		)
+	}
+	return snapshot
 }
 
 func (s *SnapshotHost) FS() vfs.FS {

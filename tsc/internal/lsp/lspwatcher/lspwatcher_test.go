@@ -163,6 +163,7 @@ func TestRootFromGlob(t *testing.T) {
 		{"/abs/path/?.ts", "/abs/path"},
 		{"/abs/path/{a,b}/*", "/abs/path"},
 		{"/abs/path/../shared/*", "/abs/shared"},
+		{"/abs/path/{.pnp.cjs,.pnp.data.json}", "/abs/path"},
 	}
 	for _, c := range cases {
 		if got := rootFromGlob(c.pattern); got != c.want {
@@ -181,6 +182,7 @@ func TestWatchRootFromRelativePattern(t *testing.T) {
 		{"**/*", "/workspace/project"},
 		{"src/**/*", "/workspace/project/src"},
 		{"../shared/*", "/workspace/shared"},
+		{"{.pnp.cjs,.pnp.data.json}", "/workspace/project"},
 	}
 	for _, c := range cases {
 		watcher := &lsproto.FileSystemWatcher{

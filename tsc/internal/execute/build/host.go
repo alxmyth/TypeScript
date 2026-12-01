@@ -45,6 +45,10 @@ func (h *host) DefaultLibraryPath() tspath.RootedDirectoryPath {
 }
 
 func (h *host) PnpApi() *pnp.PnpApi {
+	// In watch mode the orchestrator replaces the API when Yarn rewrites the manifest.
+	if api := h.orchestrator.pnpManifest.Api(); api != nil {
+		return api
+	}
 	return h.host.PnpApi()
 }
 

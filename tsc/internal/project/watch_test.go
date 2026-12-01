@@ -161,6 +161,28 @@ func TestResolutionLookupWatcherPreservesIncludedDirectorySpelling(t *testing.T)
 	})
 }
 
+func TestPnpManifestWatchKeepsItsIDForTheSameFolder(t *testing.T) {
+	t.Parallel()
+
+	root := NewWatchedFiles("pnp manifest files", lsproto.WatchKindCreate|lsproto.WatchKindChange|lsproto.WatchKindDelete, false, pnpManifestGlobMapper("/repo", tspath.CaseSensitive))
+	first := pnpManifestWatchFor(root, "/repo")
+	// The session computes the watchers of a snapshot when it adopts it, which can be after
+	// the next snapshot is made.
+	second := pnpManifestWatchFor(first, "/repo")
+	// A watch with another ID would be registered again, after unregistering the first, which
+	// leaves the client a moment without the globs, in which an install's events are lost.
+	assert.Equal(t, second.ID(), first.ID())
+	assert.DeepEqual(t, core.Map(second.Watchers().WorkspaceWatchers, func(w *lsproto.FileSystemWatcher) string {
+		return *w.GlobPattern.Pattern
+	}), []string{"/repo/{.pnp.cjs,.pnp.data.json}"})
+
+	third := pnpManifestWatchFor(second, "/other")
+	assert.Assert(t, third.ID() != second.ID())
+	assert.DeepEqual(t, core.Map(third.Watchers().OutsideWorkspaceWatchers, func(w *lsproto.FileSystemWatcher) string {
+		return *w.GlobPattern.Pattern
+	}), []string{"/other/{.pnp.cjs,.pnp.data.json}"})
+}
+
 func TestResolutionLookupWatcherAggregatesUsingHostCaseSensitivity(t *testing.T) {
 	t.Parallel()
 
