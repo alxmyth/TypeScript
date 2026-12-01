@@ -769,8 +769,8 @@ func tryGetModuleNameAsPnpPackage(
 	}
 
 	pnpPackageName := ""
-	fromLocator, _ := pnpApi.FindLocator(importingSourceFile.FileName().AsString())
-	toLocator, _ := pnpApi.FindLocator(pathObj.FileName.AsString())
+	fromLocator := pnpApi.FindLocator(importingSourceFile.FileName().AsString())
+	toLocator := pnpApi.FindLocator(pathObj.FileName.AsString())
 	parts := GetNodeModulePathParts(pathObj.FileName)
 
 	if fromLocator != nil && toLocator != nil {

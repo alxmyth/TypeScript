@@ -148,6 +148,129 @@ func TestResolveToUnqualifiedNormalizesPackageLocation(t *testing.T) {
 	}
 }
 
+func TestFindLocatorOutsideProject(t *testing.T) {
+	t.Parallel()
+
+	manifest, err := parseManifestFromData(`{
+		"dependencyTreeRoots": [{"name": "root", "reference": "workspace:."}],
+		"enableTopLevelFallback": false,
+		"fallbackPool": [],
+		"fallbackExclusionList": [],
+		"packageRegistryData": [
+			["root", [["workspace:.", {
+				"packageLocation": "./",
+				"packageDependencies": [["portal", "portal:../portal::locator=root%40workspace%3A."]],
+				"linkType": "SOFT"
+			}]]],
+			["portal", [["portal:../portal::locator=root%40workspace%3A.", {
+				"packageLocation": "../portal/",
+				"packageDependencies": [],
+				"linkType": "SOFT"
+			}]]]
+		]
+	}`, "/work/project")
+	if err != nil {
+		t.Fatalf("failed to initialize PnP manifest: %v", err)
+	}
+	pnpApi := &PnpApi{manifest: manifest}
+
+	for _, tc := range []struct {
+		path     string
+		expected string
+	}{
+		{"/work/project", "root"},
+		{"/work/project/", "root"},
+		{"/work/project/src/file.ts", "root"},
+		{"/work/portal/index.js", "portal"},
+		{"/work", ""},
+		{"/work/file.ts", ""},
+		{"/work/project-other/file.ts", ""},
+		{"/", ""},
+	} {
+		locator := pnpApi.FindLocator(tc.path)
+		got := ""
+		if locator != nil {
+			got = locator.Name
+		}
+		if got != tc.expected {
+			t.Errorf("FindLocator(%q): expected %q, got %q", tc.path, tc.expected, got)
+		}
+		if managed := pnpApi.IsPathManaged(tc.path); managed != (tc.expected != "") {
+			t.Errorf("IsPathManaged(%q): expected %v", tc.path, !managed)
+		}
+	}
+
+	// Yarn hands requests from unmanaged paths to Node's own resolution.
+	resolved, resolveErr := pnpApi.ResolveToUnqualified("portal", "/work/file.ts")
+	if resolved != "" || resolveErr != nil {
+		t.Errorf("expected no PnP resolution from outside the project, got %q, %v", resolved, resolveErr)
+	}
+}
+
+// Callers pass file names that name no file on disk, such as an editor's untitled buffer
+// or a synthetic file: no package owns them, and their imports resolve without PnP.
+func TestPathLookupsOfNonAbsolutePathsFindNoPackage(t *testing.T) {
+	t.Parallel()
+
+	manifest, err := parseManifestFromData(`{
+		"packageRegistryData": [["root", [["workspace:.", {"packageLocation": "./", "linkType": "SOFT"}]]]]
+	}`, "/project")
+	if err != nil {
+		t.Fatalf("failed to initialize PnP manifest: %v", err)
+	}
+	pnpApi := &PnpApi{manifest: manifest}
+
+	for _, path := range []string{
+		"Untitled-1", "src/index.ts", "./src", "../project/src",
+		"^/untitled/ts-nul-authority/Untitled-1",
+	} {
+		if locator := pnpApi.FindLocator(path); locator != nil {
+			t.Errorf("FindLocator(%q) = %v, want nil", path, locator)
+		}
+		if resolved, err := pnpApi.ResolveToUnqualified("dep", path); resolved != "" || err != nil {
+			t.Errorf("ResolveToUnqualified(\"dep\", %q) = %q, %v, want no PnP resolution", path, resolved, err)
+		}
+	}
+	if locator := pnpApi.FindLocator("/project/src/index.ts"); locator == nil || locator.Name != "root" {
+		t.Errorf("FindLocator(/project/src/index.ts) = %v, want root", locator)
+	}
+}
+
+func TestFindLocatorHonorsIgnorePatternData(t *testing.T) {
+	t.Parallel()
+
+	manifest, err := parseManifestFromData(`{
+		"ignorePatternData": "(^|\\/)third_party(\\/|$)",
+		"packageRegistryData": [
+			["root", [["workspace:.", {"packageLocation": "./", "packageDependencies": [["dep", "npm:1.0.0"]], "linkType": "SOFT"}]]],
+			["dep", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/dep/node_modules/dep/", "linkType": "HARD"}]]],
+			["portal", [["portal:../elsewhere::locator=root%40workspace%3A.", {"packageLocation": "../elsewhere/", "linkType": "SOFT"}]]]
+		]
+	}`, "/project")
+	if err != nil {
+		t.Fatalf("failed to initialize PnP manifest: %v", err)
+	}
+	pnpApi := &PnpApi{manifest: manifest}
+
+	for path, owner := range map[string]string{
+		"/project/src/index.ts":             "root",
+		"/project/third_party/lib/index.js": "",
+		// Like Yarn, match the patterns against paths inside the project only.
+		"/elsewhere/third_party/index.js": "portal",
+	} {
+		got := ""
+		if locator := pnpApi.FindLocator(path); locator != nil {
+			got = locator.Name
+		}
+		if got != owner {
+			t.Errorf("FindLocator(%q): expected %q, got %q", path, owner, got)
+		}
+	}
+	if resolved, err := pnpApi.ResolveToUnqualified("dep", "/project/third_party/lib/index.js"); resolved != "" || err != nil {
+		t.Errorf("expected no PnP resolution from an ignored path, got %q, %v", resolved, err)
+	}
+}
+
 func TestFindLocatorMergesSharedLocationsLikeYarn(t *testing.T) {
 	t.Parallel()
 
@@ -180,7 +303,7 @@ func TestFindLocatorMergesSharedLocationsLikeYarn(t *testing.T) {
 		"/project/replaced/index.js":  "replaced",
 		"/project/discarded/index.js": "root",
 	} {
-		if locator, _ := pnpApi.FindLocator(path); locator == nil || locator.Name != expected {
+		if locator := pnpApi.FindLocator(path); locator == nil || locator.Name != expected {
 			t.Errorf("FindLocator(%q): expected %s, got %v", path, expected, locator)
 		}
 	}

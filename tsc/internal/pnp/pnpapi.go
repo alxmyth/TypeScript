@@ -96,15 +96,10 @@ func (p *PnpApi) ResolveToUnqualified(specifier string, parentPath string) (stri
 		return "", err
 	}
 
-	// Return empty string if the parent path is ignored
-	if p.IsPathIgnored(parentPath) {
+	parentLocator := p.FindLocator(parentPath)
+	if parentLocator == nil {
+		// The parent is not managed by PnP; Yarn hands such requests to Node's own resolution.
 		return "", nil
-	}
-
-	parentLocator, err := p.FindLocator(parentPath)
-	if err != nil || parentLocator == nil {
-		// Skipping resolution
-		return "", err
 	}
 
 	parentPkg := p.GetPackage(parentLocator)
@@ -194,20 +189,26 @@ func (p *PnpApi) IsPathIgnored(path string) bool {
 	if p.manifest == nil || p.manifest.ignorePatternData == nil || path == "" {
 		return false
 	}
-	relativePath := tspath.GetRelativePathFromDirectory(p.manifest.dirPath, path, tspath.CaseSensitive)
-	return p.manifest.ignorePatternData.MatchString(relativePath)
+	relativePath, ok := p.manifest.relativePath(path)
+	return ok && p.manifest.isRelativePathIgnored(relativePath)
 }
 
-func (p *PnpApi) FindLocator(parentPath string) (*Locator, *PnpError) {
-	if parentPath == "" {
-		return nil, nil
-	}
+// IsPathManaged reports whether modules imported from path resolve through PnP. Paths
+// covered by ignorePatternData, and paths outside the project that no package owns,
+// resolve through the classic node_modules algorithm instead.
+func (p *PnpApi) IsPathManaged(path string) bool {
+	return p.FindLocator(path) != nil
+}
 
-	if p.IsPathIgnored(parentPath) {
-		return nil, nil
+// FindLocator returns the package that owns path, or nil when no package of the manifest
+// owns it: the path is covered by ignorePatternData, lies outside the project and outside
+// every package location, or is not absolute, such as the name of an editor's untitled
+// buffer or of a synthetic file.
+func (p *PnpApi) FindLocator(parentPath string) *Locator {
+	relativePath, ok := p.manifest.relativePath(parentPath)
+	if !ok || tspath.IsRootedDiskPath(relativePath) || p.manifest.isRelativePathIgnored(relativePath) {
+		return nil
 	}
-
-	relativePath := tspath.GetRelativePathFromDirectory(p.manifest.dirPath, parentPath, tspath.CaseSensitive)
 
 	// Like Yarn, look the path up among the package locations, written "./path/" or
 	// "../path/", and then each of its parent directories.
@@ -218,18 +219,33 @@ func (p *PnpApi) FindLocator(parentPath string) (*Locator, *PnpError) {
 	location = tspath.EnsureTrailingDirectorySeparator(location)
 	for {
 		if entry := p.manifest.packageLocators[location]; entry != nil && !entry.discardFromLookup {
-			return &entry.locator, nil
+			return &entry.locator
 		}
 		parent := strings.LastIndexByte(location[:len(location)-1], '/')
 		if parent < 0 {
-			return nil, &PnpError{Message: diagnostics.X_no_package_found_for_path_0, Args: []any{relativePath}}
+			return nil
 		}
 		location = location[:parent+1]
 	}
 }
 
+// relativePath returns path relative to the project directory, or false for a path that is
+// not absolute, which names no file of the project.
+func (m *PnpManifestData) relativePath(path string) (string, bool) {
+	if tspath.GetRootLength(path) == 0 {
+		return "", false
+	}
+	return tspath.GetRelativePathFromDirectory(m.dirPath, path, tspath.CaseSensitive), true
+}
+
 func isOutsideProject(relativePath string) bool {
 	return relativePath == ".." || strings.HasPrefix(relativePath, "../") || tspath.IsRootedDiskPath(relativePath)
+}
+
+// isRelativePathIgnored reports whether ignorePatternData covers the path, relative to the
+// project. Like Yarn, it never covers paths outside the project.
+func (m *PnpManifestData) isRelativePathIgnored(relativePath string) bool {
+	return m.ignorePatternData != nil && !isOutsideProject(relativePath) && m.ignorePatternData.MatchString(relativePath)
 }
 
 func (p *PnpApi) ResolveViaFallback(name string) *PackageDependency {
@@ -283,8 +299,8 @@ func (p *PnpApi) GetPnpTypeRoots(currentDirectory tspath.RootedDirectoryPath) []
 		return nil
 	}
 
-	currentPackage, err := p.FindLocator(currentDirectory.AsString())
-	if err != nil || currentPackage == nil {
+	currentPackage := p.FindLocator(currentDirectory.AsString())
+	if currentPackage == nil {
 		return nil
 	}
 
@@ -303,10 +319,10 @@ func (p *PnpApi) GetPnpTypeRoots(currentDirectory tspath.RootedDirectoryPath) []
 }
 
 func (p *PnpApi) IsImportable(fromFileName string, toFileName string) bool {
-	fromLocator, errFromLocator := p.FindLocator(fromFileName)
-	toLocator, errToLocator := p.FindLocator(toFileName)
+	fromLocator := p.FindLocator(fromFileName)
+	toLocator := p.FindLocator(toFileName)
 
-	if fromLocator == nil || toLocator == nil || errFromLocator != nil || errToLocator != nil {
+	if fromLocator == nil || toLocator == nil {
 		return false
 	}
 
@@ -337,8 +353,8 @@ func (p *PnpApi) GetPackageLocationAbsolutePath(packageInfo *PackageInfo) string
 
 // Checks if toFileName is in a module defined in the dependencies of fromFileName
 func (p *PnpApi) IsInPnpModule(toFileName string, fromFileName string) bool {
-	fromLocator, _ := p.FindLocator(fromFileName)
-	toLocator, _ := p.FindLocator(toFileName)
+	fromLocator := p.FindLocator(fromFileName)
+	toLocator := p.FindLocator(toFileName)
 
 	if fromLocator != nil && toLocator != nil && fromLocator.Name != toLocator.Name {
 		fromInfo := p.GetPackage(fromLocator)
