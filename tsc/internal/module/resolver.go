@@ -1307,6 +1307,16 @@ func (r *resolutionState) loadModuleFromPnpResolution(ext extensions, moduleName
 	if packageDirectory == "" {
 		return nil
 	}
+	// Load a workspace or portal from its own directory rather than from the virtual
+	// instance Yarn made for its peer dependencies, as the node_modules linkers resolve
+	// the symlink to it, so that it is one module whether reached by name, through
+	// paths or through project references.
+	if realDirectory := r.resolver.pnpApi.DevirtualizeWorkspacePath(packageDirectory); realDirectory != packageDirectory {
+		if r.tracer != nil {
+			r.tracer.write(diagnostics.Resolving_real_path_for_0_result_1, packageDirectory, realDirectory)
+		}
+		packageDirectory = realDirectory
+	}
 	packageDirectoryPath := tspath.RootedDirectoryPathFromAbsolute(packageDirectory)
 	result := r.loadModuleFromSpecificNodeModulesDirectoryImpl(ext, resolutionCandidateFromDirectoryPath(packageDirectoryPath, rest), rest, packageDirectoryPath)
 	if result.isResolved() {

@@ -15,6 +15,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/testutil"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs"
+	"github.com/microsoft/TypeScript/tsc/internal/vfs/pnpvfs"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/vfstest"
 	"gotest.tools/v3/assert"
 )
@@ -1548,6 +1549,84 @@ func TestResolvePnpUsesNodeModulesOutsideProject(t *testing.T) {
 		resolved, _, _ := resolver.ResolveModuleName(tc.name, tspath.RootedFilePath(tc.containingFile), core.ModuleKindESNext, nil)
 		if resolved.ResolvedFileName.AsString() != tc.expected {
 			t.Errorf("%q from %s: expected %q, got %q", tc.name, tc.containingFile, tc.expected, resolved.ResolvedFileName)
+		}
+	}
+}
+
+// Yarn makes a virtual instance of a package for the peer dependencies each parent provides.
+// A workspace is loaded from its own directory, as a symlinked workspace is under the
+// node_modules linkers; a cache package keeps its virtual path, through which its peer
+// dependencies resolve.
+func TestResolvePnpVirtualInstances(t *testing.T) {
+	t.Parallel()
+
+	fs := pnpvfs.From(vfstest.FromMap(map[string]string{
+		"/repo/.pnp.cjs": "",
+		"/repo/.pnp.data.json": `{
+			"dependencyTreeRoots": [
+				{"name": "app", "reference": "workspace:packages/app"},
+				{"name": "@scope/lib", "reference": "workspace:packages/the-lib"},
+				{"name": "peer", "reference": "workspace:packages/peer"}
+			],
+			"enableTopLevelFallback": false,
+			"fallbackPool": [],
+			"fallbackExclusionList": [],
+			"packageRegistryData": [
+				[null, [[null, {"packageLocation": "./", "packageDependencies": [], "linkType": "SOFT"}]]],
+				["app", [["workspace:packages/app", {
+					"packageLocation": "./packages/app/",
+					"packageDependencies": [["@scope/lib", "virtual:2f1e#workspace:packages/the-lib"], ["app", "workspace:packages/app"], ["cached", "virtual:2f1e#npm:1.0.0"], ["peer", "workspace:packages/peer"]],
+					"linkType": "SOFT"
+				}]]],
+				["@scope/lib", [
+					["virtual:2f1e#workspace:packages/the-lib", {
+						"packageLocation": "./.yarn/__virtual__/@scope-lib-virtual-2f1e/1/packages/the-lib/",
+						"packageDependencies": [["@scope/lib", "virtual:2f1e#workspace:packages/the-lib"], ["peer", "workspace:packages/peer"]],
+						"packagePeers": ["peer"],
+						"linkType": "SOFT"
+					}],
+					["workspace:packages/the-lib", {"packageLocation": "./packages/the-lib/", "packageDependencies": [["@scope/lib", "workspace:packages/the-lib"]], "linkType": "SOFT"}]
+				]],
+				["cached", [
+					["npm:1.0.0", {"packageLocation": "./.yarn/cache/cached/node_modules/cached/", "packageDependencies": [["cached", "npm:1.0.0"]], "linkType": "HARD"}],
+					["virtual:2f1e#npm:1.0.0", {
+						"packageLocation": "./.yarn/__virtual__/cached-virtual-2f1e/0/cache/cached/node_modules/cached/",
+						"packageDependencies": [["cached", "virtual:2f1e#npm:1.0.0"], ["peer", "workspace:packages/peer"]],
+						"packagePeers": ["peer"],
+						"linkType": "HARD"
+					}]
+				]],
+				["peer", [["workspace:packages/peer", {"packageLocation": "./packages/peer/", "packageDependencies": [["peer", "workspace:packages/peer"]], "linkType": "SOFT"}]]]
+			]
+		}`,
+		"/repo/packages/the-lib/package.json":                       `{"name":"@scope/lib","version":"1.0.0","types":"index.d.ts","peerDependencies":{"peer":"*"}}`,
+		"/repo/packages/the-lib/index.d.ts":                         "export declare const lib: true;",
+		"/repo/.yarn/cache/cached/node_modules/cached/package.json": `{"name":"cached","version":"1.0.0","types":"index.d.ts","peerDependencies":{"peer":"*"}}`,
+		"/repo/.yarn/cache/cached/node_modules/cached/index.d.ts":   "export declare const cached: true;",
+		"/repo/packages/app/index.ts":                               "",
+	}, tspath.CaseSensitive))
+	pnpApi := pnp.InitPnpApi(fs, "/repo")
+	if pnpApi == nil {
+		t.Fatal("failed to initialize PnP API")
+	}
+	resolver := NewResolver(ResolverOptions{
+		Host: &resolutionTestInputs{fs: fs, cwd: "/repo", pnpApi: pnpApi},
+		CompilerOptions: &core.CompilerOptions{
+			ModuleResolution: core.ModuleResolutionKindBundler,
+			Module:           core.ModuleKindESNext,
+			Target:           core.ScriptTargetESNext,
+		},
+	})
+
+	for _, tc := range []struct {
+		name, expected string
+	}{
+		{"@scope/lib", "/repo/packages/the-lib/index.d.ts"},
+		{"cached", "/repo/.yarn/__virtual__/cached-virtual-2f1e/0/cache/cached/node_modules/cached/index.d.ts"},
+	} {
+		resolved, _, _ := resolver.ResolveModuleName(tc.name, "/repo/packages/app/index.ts", core.ModuleKindESNext, nil)
+		if resolved.ResolvedFileName.AsString() != tc.expected {
+			t.Errorf("%q: expected %q, got %q", tc.name, tc.expected, resolved.ResolvedFileName)
 		}
 	}
 }
