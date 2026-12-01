@@ -471,6 +471,35 @@ func (p *PnpApi) GetPackageLocationAbsolutePath(packageInfo *PackageInfo) string
 	return p.data().packagePath(packageInfo.PackageLocation, "")
 }
 
+// FindPackageDirectory returns the directory of the package that owns path, without a
+// trailing separator, or "" when no package of the manifest owns it.
+func (p *PnpApi) FindPackageDirectory(path string) string {
+	locator := p.FindLocator(path)
+	if locator == nil {
+		return ""
+	}
+	return p.GetPackageLocationAbsolutePath(p.GetPackage(locator))
+}
+
+// GetDependencyNames returns the names under which the package that owns parentPath
+// imports its dependencies, in manifest order, or nil when no package owns it. The
+// package's entry for itself is left out, and so are peer dependencies that its parent does
+// not provide.
+func (p *PnpApi) GetDependencyNames(parentPath string) []string {
+	locator := p.FindLocator(parentPath)
+	if locator == nil {
+		return nil
+	}
+	info := p.GetPackage(locator)
+	names := make([]string, 0, len(info.PackageDependencies))
+	for _, dependency := range info.PackageDependencies {
+		if dependency.Locator() != *locator {
+			names = append(names, dependency.Ident)
+		}
+	}
+	return names
+}
+
 // Checks if toFileName is in a module defined in the dependencies of fromFileName
 func (p *PnpApi) IsInPnpModule(toFileName string, fromFileName string) bool {
 	fromLocator := p.FindLocator(fromFileName)

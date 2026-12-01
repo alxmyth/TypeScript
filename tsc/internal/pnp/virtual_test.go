@@ -186,6 +186,9 @@ func TestDevirtualizeThroughSymlinkedManifestDirectory(t *testing.T) {
 	if got := pnpApi.DevirtualizeWorkspacePath(virtualLib + "/index.d.ts"); got != "/real/project/packages/the-lib/index.d.ts" {
 		t.Errorf("DevirtualizeWorkspacePath: expected /real/project/packages/the-lib/index.d.ts, got %s", got)
 	}
+	if got := pnpApi.FindPackageDirectory("/real/project/packages/the-lib/index.d.ts"); got != "/real/project/packages/the-lib" {
+		t.Errorf("FindPackageDirectory: expected /real/project/packages/the-lib, got %s", got)
+	}
 }
 
 func TestGetDependencyNameMatchesVirtualInstances(t *testing.T) {

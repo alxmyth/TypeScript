@@ -3,6 +3,7 @@ package pnp
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -546,5 +547,78 @@ func TestParseScopedPackageWithLongSubpath(t *testing.T) {
 	}
 	if modulePath != "/a/b/c/index.js" {
 		t.Fatalf("expected modulePath=%q, got %q", "a/b/c/index.js", modulePath)
+	}
+}
+
+func TestFindPackageDirectoryAndDependencyNames(t *testing.T) {
+	t.Parallel()
+
+	manifest, err := parseManifestFromData(`{
+		"dependencyTreeRoots": [
+			{"name": "root", "reference": "workspace:."},
+			{"name": "@scope/lib", "reference": "workspace:packages/lib"}
+		],
+		"ignorePatternData": "^\\.yarn\\/sdks(\\/|$)",
+		"enableTopLevelFallback": false,
+		"fallbackPool": [],
+		"fallbackExclusionList": [],
+		"packageRegistryData": [
+			["root", [["workspace:.", {
+				"packageLocation": "./",
+				"packageDependencies": [
+					["root", "workspace:."],
+					["pkg", "npm:1.0.0"],
+					["alias", ["real-pkg", "npm:2.0.0"]],
+					["@scope/lib", "workspace:packages/lib"],
+					["missing-peer", null]
+				],
+				"linkType": "SOFT"
+			}]]],
+			["@scope/lib", [["workspace:packages/lib", {
+				"packageLocation": "./packages/lib/",
+				"packageDependencies": [["@scope/lib", "workspace:packages/lib"], ["pkg", "npm:1.0.0"]],
+				"linkType": "SOFT"
+			}]]],
+			["pkg", [["npm:1.0.0", {
+				"packageLocation": "./.yarn/cache/pkg-npm-1.0.0-abc.zip/node_modules/pkg/",
+				"packageDependencies": [["pkg", "npm:1.0.0"]],
+				"linkType": "HARD"
+			}]]],
+			["real-pkg", [["npm:2.0.0", {
+				"packageLocation": "./.yarn/cache/real-pkg-npm-2.0.0-def.zip/node_modules/real-pkg/",
+				"linkType": "HARD"
+			}]]]
+		]
+	}`, "/project", tspath.CaseSensitive)
+	if err != nil {
+		t.Fatalf("failed to initialize PnP manifest: %v", err)
+	}
+	pnpApi := newTestPnpApi(nil, manifest)
+
+	const pkgDirectory = "/project/.yarn/cache/pkg-npm-1.0.0-abc.zip/node_modules/pkg"
+	for path, expected := range map[string]string{
+		"/project":                        "/project",
+		"/project/src/index.ts":           "/project",
+		"/project/packages/lib/src/a.ts":  "/project/packages/lib",
+		pkgDirectory + "/dist/index.d.ts": pkgDirectory,
+		"/project/.yarn/sdks/tsserver.js": "",
+		"/elsewhere/file.ts":              "",
+	} {
+		if got := pnpApi.FindPackageDirectory(path); got != expected {
+			t.Errorf("FindPackageDirectory(%q): expected %q, got %q", path, expected, got)
+		}
+	}
+
+	// A package's own entry and peer dependencies that nothing provides are not dependencies
+	// it can import.
+	for path, expected := range map[string][]string{
+		"/project/src/index.ts":          {"pkg", "alias", "@scope/lib"},
+		"/project/packages/lib/src/a.ts": {"pkg"},
+		pkgDirectory + "/index.js":       {},
+		"/elsewhere/file.ts":             nil,
+	} {
+		if got := pnpApi.GetDependencyNames(path); !slices.Equal(got, expected) || (got == nil) != (expected == nil) {
+			t.Errorf("GetDependencyNames(%q): expected %q, got %q", path, expected, got)
+		}
 	}
 }
