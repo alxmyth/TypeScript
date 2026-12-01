@@ -1,0 +1,67 @@
+error TS2688: Cannot find type definition file for 'node'.
+  The file is in the program because:
+    Entry point for implicit type library 'node'
+/src/index.ts(2,29): error TS2304: Cannot find name 'NODE_GLOBAL'.
+
+
+!!! error TS2688: Cannot find type definition file for 'node'.
+!!! error TS2688:   The file is in the program because:
+!!! error TS2688:     Entry point for implicit type library 'node'
+==== /tsconfig.json (0 errors) ====
+    {
+      "compilerOptions": {
+        "strict": true,
+        "noEmit": true,
+        "typeRoots": ["./typings"],
+        "types": ["*", "node"]
+      },
+      "files": ["src/index.ts"]
+    }
+    
+==== /src/index.ts (1 errors) ====
+    export const local: number = LOCAL_GLOBAL;
+    export const node: string = NODE_GLOBAL;
+                                ~~~~~~~~~~~
+!!! error TS2304: Cannot find name 'NODE_GLOBAL'.
+    
+==== /.pnp.cjs (0 errors) ====
+    module.exports = {};
+    
+==== /.pnp.data.json (0 errors) ====
+    {
+      "dependencyTreeRoots": [{"name": "project", "reference": "workspace:."}],
+      "ignorePatternData": null,
+      "enableTopLevelFallback": false,
+      "fallbackPool": [],
+      "fallbackExclusionList": [],
+      "packageRegistryData": [
+        [null, [[null, {
+          "packageLocation": "./",
+          "packageDependencies": [["project", "workspace:."], ["@types/node", "npm:22.0.0"]],
+          "linkType": "SOFT"
+        }]]],
+        ["project", [["workspace:.", {
+          "packageLocation": "./",
+          "packageDependencies": [["project", "workspace:."], ["@types/node", "npm:22.0.0"]],
+          "linkType": "SOFT"
+        }]]],
+        ["@types/node", [["npm:22.0.0", {
+          "packageLocation": "./.yarn/cache/@types-node-npm-22.0.0-0123456789-0123456789.zip/node_modules/@types/node/",
+          "packageDependencies": [["@types/node", "npm:22.0.0"]],
+          "linkType": "HARD"
+        }]]]
+      ]
+    }
+    
+==== /package.json (0 errors) ====
+    { "name": "project", "devDependencies": { "@types/node": "^22.0.0" } }
+    
+==== /typings/local-global/index.d.ts (0 errors) ====
+    declare const LOCAL_GLOBAL: number;
+    
+==== /.yarn/cache/@types-node-npm-22.0.0-0123456789-0123456789.zip/node_modules/@types/node/package.json (0 errors) ====
+    { "name": "@types/node", "version": "22.0.0", "types": "index.d.ts" }
+    
+==== /.yarn/cache/@types-node-npm-22.0.0-0123456789-0123456789.zip/node_modules/@types/node/index.d.ts (0 errors) ====
+    declare const NODE_GLOBAL: string;
+    

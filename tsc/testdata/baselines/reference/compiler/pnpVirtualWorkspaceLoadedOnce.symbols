@@ -1,0 +1,58 @@
+//// [tests/cases/compiler/pnpVirtualWorkspaceLoadedOnce.ts] ////
+
+=== /packages/app/index.ts ===
+import { Store } from "@scope/lib";
+>Store : Symbol(Store, Decl(index.ts, 0, 8))
+
+import { makeStore } from "lib-via-paths";
+>makeStore : Symbol(makeStore, Decl(index.ts, 1, 8))
+
+import { usePeer } from "peer-user";
+>usePeer : Symbol(usePeer, Decl(index.ts, 2, 8))
+
+export const store: Store = makeStore();
+>store : Symbol(store, Decl(index.ts, 4, 12))
+>Store : Symbol(Store, Decl(index.ts, 0, 8))
+>makeStore : Symbol(makeStore, Decl(index.ts, 1, 8))
+
+usePeer(store.options);
+>usePeer : Symbol(usePeer, Decl(index.ts, 2, 8))
+>store.options : Symbol(Store.options, Decl(index.d.ts, 2, 18))
+>store : Symbol(store, Decl(index.ts, 4, 12))
+>options : Symbol(Store.options, Decl(index.d.ts, 2, 18))
+
+export const byName = import("@scope/lib");
+>byName : Symbol(byName, Decl(index.ts, 7, 12))
+>"@scope/lib" : Symbol("@scope/lib", Decl(index.d.ts, 0, 0))
+
+export const viaPaths = import("lib-via-paths");
+>viaPaths : Symbol(viaPaths, Decl(index.ts, 8, 12))
+>"lib-via-paths" : Symbol("@scope/lib", Decl(index.d.ts, 0, 0))
+
+export const cachePackage = import("peer-user");
+>cachePackage : Symbol(cachePackage, Decl(index.ts, 9, 12))
+>"peer-user" : Symbol("peer-user", Decl(index.d.ts, 0, 0))
+
+=== /packages/peer/index.d.ts ===
+export interface PeerOptions { verbose: boolean }
+>PeerOptions : Symbol(PeerOptions, Decl(index.d.ts, 0, 0))
+>verbose : Symbol(PeerOptions.verbose, Decl(index.d.ts, 0, 30))
+
+=== /packages/the-lib/index.d.ts ===
+import type { PeerOptions } from "@scope/peer";
+>PeerOptions : Symbol(PeerOptions, Decl(index.d.ts, 0, 13))
+
+export declare class Store {
+>Store : Symbol(Store, Decl(index.d.ts, 0, 47))
+
+    private items;
+>items : Symbol(Store.items, Decl(index.d.ts, 1, 28))
+
+    options: PeerOptions;
+>options : Symbol(Store.options, Decl(index.d.ts, 2, 18))
+>PeerOptions : Symbol(PeerOptions, Decl(index.d.ts, 0, 13))
+}
+export declare function makeStore(): Store;
+>makeStore : Symbol(makeStore, Decl(index.d.ts, 4, 1))
+>Store : Symbol(Store, Decl(index.d.ts, 0, 47))
+

@@ -1,0 +1,52 @@
+//// [tests/cases/compiler/pnpDeclarationEmitScopedVirtualWorkspace.ts] ////
+
+=== /packages/app/index.ts ===
+import { makeStore, makeWidget } from "mid";
+>makeStore : () => import("@scope/lib").Store
+>makeWidget : () => import("@scope/lib/lib/widget.js").Widget
+
+export const store = makeStore();
+>store : import("@scope/lib").Store
+>makeStore() : import("@scope/lib").Store
+>makeStore : () => import("@scope/lib").Store
+
+export const widget = makeWidget();
+>widget : import("@scope/lib/lib/widget").Widget
+>makeWidget() : import("@scope/lib/lib/widget").Widget
+>makeWidget : () => import("@scope/lib/lib/widget").Widget
+
+=== /packages/peer/index.d.ts ===
+export interface PeerOptions { verbose: boolean }
+>verbose : boolean
+
+=== /packages/the-lib/index.d.ts ===
+import type { PeerOptions } from "@scope/peer";
+>PeerOptions : PeerOptions
+
+export declare class Store {
+>Store : Store
+
+    private items;
+>items : any
+
+    options: PeerOptions;
+>options : PeerOptions
+}
+
+=== /packages/the-lib/lib/widget.d.ts ===
+export interface Widget { name: string }
+>name : string
+
+=== /packages/middle/index.d.ts ===
+import type { Store } from "@scope/lib";
+>Store : Store
+
+import type { Widget } from "@scope/lib/lib/widget";
+>Widget : Widget
+
+export declare function makeStore(): Store;
+>makeStore : () => Store
+
+export declare function makeWidget(): Widget;
+>makeWidget : () => Widget
+

@@ -1,0 +1,101 @@
+/packages/app/src/index.ts(1,25): error TS7016: Could not find a declaration file for module 'jslib'. '/packages/jslib/index.js' implicitly has an 'any' type.
+/packages/app/src/index.ts(2,28): error TS7016: Could not find a declaration file for module 'peerlib'. '/packages/peerlib/index.js' implicitly has an 'any' type.
+
+
+==== /packages/app/tsconfig.json (0 errors) ====
+    {
+      "compilerOptions": {
+        "strict": true,
+        "allowJs": true,
+        "noEmit": true,
+        "target": "es2022",
+        "module": "esnext",
+        "moduleResolution": "bundler",
+        "paths": {
+          "@jslib-paths/*": ["../jslib/*"]
+        }
+      },
+      "files": ["src/index.ts"]
+    }
+    
+==== /packages/app/src/index.ts (2 errors) ====
+    import { missing } from "jslib";
+                            ~~~~~~~
+!!! error TS7016: Could not find a declaration file for module 'jslib'. '/packages/jslib/index.js' implicitly has an 'any' type.
+    import { missingToo } from "peerlib";
+                               ~~~~~~~~~
+!!! error TS7016: Could not find a declaration file for module 'peerlib'. '/packages/peerlib/index.js' implicitly has an 'any' type.
+    import { viaPaths } from "@jslib-paths/viaPaths";
+    import { viaRelative } from "../../jslib/viaRelative";
+    
+    export const values = [missing, missingToo, viaPaths, viaRelative];
+    
+==== /.pnp.cjs (0 errors) ====
+    module.exports = {};
+    
+==== /.pnp.data.json (0 errors) ====
+    {
+      "dependencyTreeRoots": [
+        {"name": "project", "reference": "workspace:."},
+        {"name": "app", "reference": "workspace:packages/app"},
+        {"name": "jslib", "reference": "workspace:packages/jslib"},
+        {"name": "peerlib", "reference": "workspace:packages/peerlib"}
+      ],
+      "ignorePatternData": null,
+      "enableTopLevelFallback": false,
+      "fallbackPool": [],
+      "fallbackExclusionList": [],
+      "packageRegistryData": [
+        [null, [[null, {"packageLocation": "./", "packageDependencies": [["project", "workspace:."]], "linkType": "SOFT"}]]],
+        ["project", [["workspace:.", {"packageLocation": "./", "packageDependencies": [["project", "workspace:."]], "linkType": "SOFT"}]]],
+        ["app", [["workspace:packages/app", {
+          "packageLocation": "./packages/app/",
+          "packageDependencies": [
+            ["app", "workspace:packages/app"],
+            ["jslib", "workspace:packages/jslib"],
+            ["peerlib", "virtual:0123456789abcdef#workspace:packages/peerlib"]
+          ],
+          "linkType": "SOFT"
+        }]]],
+        ["jslib", [["workspace:packages/jslib", {
+          "packageLocation": "./packages/jslib/",
+          "packageDependencies": [["jslib", "workspace:packages/jslib"]],
+          "linkType": "SOFT"
+        }]]],
+        ["peerlib", [
+          ["virtual:0123456789abcdef#workspace:packages/peerlib", {
+            "packageLocation": "./.yarn/__virtual__/peerlib-virtual-0123456789/1/packages/peerlib/",
+            "packageDependencies": [["peerlib", "virtual:0123456789abcdef#workspace:packages/peerlib"]],
+            "packagePeers": [],
+            "linkType": "SOFT"
+          }],
+          ["workspace:packages/peerlib", {
+            "packageLocation": "./packages/peerlib/",
+            "packageDependencies": [["peerlib", "workspace:packages/peerlib"]],
+            "linkType": "SOFT"
+          }]
+        ]]
+      ]
+    }
+    
+==== /packages/app/package.json (0 errors) ====
+    { "name": "app", "dependencies": { "jslib": "workspace:*", "peerlib": "workspace:*" } }
+    
+==== /packages/jslib/package.json (0 errors) ====
+    { "name": "jslib", "main": "./index.js" }
+    
+==== /packages/jslib/index.js (0 errors) ====
+    export const present = 1;
+    
+==== /packages/jslib/viaPaths.js (0 errors) ====
+    export const viaPaths = 1;
+    
+==== /packages/jslib/viaRelative.js (0 errors) ====
+    export const viaRelative = 1;
+    
+==== /packages/peerlib/package.json (0 errors) ====
+    { "name": "peerlib", "main": "./index.js" }
+    
+==== /packages/peerlib/index.js (0 errors) ====
+    export const present = 1;
+    

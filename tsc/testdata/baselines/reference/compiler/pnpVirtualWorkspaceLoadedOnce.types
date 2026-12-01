@@ -1,0 +1,59 @@
+//// [tests/cases/compiler/pnpVirtualWorkspaceLoadedOnce.ts] ////
+
+=== /packages/app/index.ts ===
+import { Store } from "@scope/lib";
+>Store : typeof Store
+
+import { makeStore } from "lib-via-paths";
+>makeStore : () => Store
+
+import { usePeer } from "peer-user";
+>usePeer : (options: import("@scope/peer").PeerOptions) => void
+
+export const store: Store = makeStore();
+>store : Store
+>makeStore() : Store
+>makeStore : () => Store
+
+usePeer(store.options);
+>usePeer(store.options) : void
+>usePeer : (options: import("@scope/peer").PeerOptions) => void
+>store.options : import("@scope/peer").PeerOptions
+>store : Store
+>options : import("@scope/peer").PeerOptions
+
+export const byName = import("@scope/lib");
+>byName : Promise<{ Store: typeof Store; makeStore(): Store; default: typeof import("@scope/lib"); }>
+>import("@scope/lib") : Promise<{ Store: typeof Store; makeStore(): Store; default: typeof import("@scope/lib"); }>
+>"@scope/lib" : "@scope/lib"
+
+export const viaPaths = import("lib-via-paths");
+>viaPaths : Promise<{ Store: typeof Store; makeStore(): Store; default: typeof import("@scope/lib"); }>
+>import("lib-via-paths") : Promise<{ Store: typeof Store; makeStore(): Store; default: typeof import("@scope/lib"); }>
+>"lib-via-paths" : "lib-via-paths"
+
+export const cachePackage = import("peer-user");
+>cachePackage : Promise<{ usePeer(options: import("@scope/peer").PeerOptions): void; default: typeof import("peer-user"); }>
+>import("peer-user") : Promise<{ usePeer(options: import("@scope/peer").PeerOptions): void; default: typeof import("peer-user"); }>
+>"peer-user" : "peer-user"
+
+=== /packages/peer/index.d.ts ===
+export interface PeerOptions { verbose: boolean }
+>verbose : boolean
+
+=== /packages/the-lib/index.d.ts ===
+import type { PeerOptions } from "@scope/peer";
+>PeerOptions : PeerOptions
+
+export declare class Store {
+>Store : Store
+
+    private items;
+>items : any
+
+    options: PeerOptions;
+>options : PeerOptions
+}
+export declare function makeStore(): Store;
+>makeStore : () => Store
+

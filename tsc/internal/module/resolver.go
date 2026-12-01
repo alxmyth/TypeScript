@@ -25,6 +25,9 @@ type resolved struct {
 	originalPath                 tspath.RootedFilePath
 	resolvedUsingTsExtension     bool
 	resolvedUsingExtraExtensions bool
+	// fromPnpLookup is set for files that Yarn PnP found as a package, the counterpart of a
+	// node_modules lookup. Their paths need not contain a node_modules folder.
+	fromPnpLookup bool
 }
 
 func (r *resolved) shouldContinueSearching() bool {
@@ -1227,7 +1230,7 @@ func (r *resolutionState) loadModuleFromNearestNodeModulesDirectory(typesScopeOn
 }
 
 func (r *resolutionState) loadModuleFromNearestNodeModulesDirectoryWorker(ext extensions, mode core.ResolutionMode, typesScopeOnly bool) *resolved {
-	if pnpApi := r.resolver.pnpApi; pnpApi != nil && !pnpApi.IsPathIgnored(r.containingDirectory.AsString()) {
+	if pnpApi := r.resolver.pnpApi; pnpApi != nil && pnpApi.IsPathManaged(r.containingDirectory.AsString()) {
 		return r.loadModuleFromImmediateNodeModulesDirectoryPnP(ext, r.containingDirectory, typesScopeOnly)
 	}
 
@@ -1299,13 +1302,32 @@ func (r *resolutionState) loadModuleFromPnpResolution(ext extensions, moduleName
 		if r.tracer != nil {
 			r.tracer.write(err.Message, err.Args...)
 		}
+		if err.IsManifestError() {
+			// Unlike an undeclared dependency, which the unresolved import reports, a manifest
+			// that cannot be used would otherwise leave every import failing without a reason.
+			r.diagnostics = append(r.diagnostics, ast.NewCompilerDiagnostic(err.Message, err.Args...))
+		}
 		return nil
 	}
 	if packageDirectory == "" {
 		return nil
 	}
+	// Load a workspace or portal from its own directory rather than from the virtual
+	// instance Yarn made for its peer dependencies, as the node_modules linkers resolve
+	// the symlink to it, so that it is one module whether reached by name, through
+	// paths or through project references.
+	if realDirectory := r.resolver.pnpApi.DevirtualizeWorkspacePath(packageDirectory); realDirectory != packageDirectory {
+		if r.tracer != nil {
+			r.tracer.write(diagnostics.Resolving_real_path_for_0_result_1, packageDirectory, realDirectory)
+		}
+		packageDirectory = realDirectory
+	}
 	packageDirectoryPath := tspath.RootedDirectoryPathFromAbsolute(packageDirectory)
-	return r.loadModuleFromSpecificNodeModulesDirectoryImpl(ext, resolutionCandidateFromDirectoryPath(packageDirectoryPath, rest), rest, packageDirectoryPath)
+	result := r.loadModuleFromSpecificNodeModulesDirectoryImpl(ext, resolutionCandidateFromDirectoryPath(packageDirectoryPath, rest), rest, packageDirectoryPath)
+	if result.isResolved() {
+		result.fromPnpLookup = true
+	}
+	return result
 }
 
 func (r *resolutionState) loadModuleFromSpecificNodeModulesDirectory(ext extensions, moduleName string, nodeModulesDirectory tspath.RootedDirectoryPath) *resolved {
@@ -1463,7 +1485,8 @@ func (r *resolutionState) createResolvedTypeReferenceDirective(resolved *resolve
 		resolvedTypeReferenceDirective.ResolvedFileName = resolved.path
 		resolvedTypeReferenceDirective.Primary = primary
 		resolvedTypeReferenceDirective.PackageId = resolved.packageId
-		resolvedTypeReferenceDirective.IsExternalLibraryImport = r.isExternalLibraryImport(resolved)
+		// As in TypeScript 5.9 with Yarn, a type reference counts as a library only by its path.
+		resolvedTypeReferenceDirective.IsExternalLibraryImport = resolved.path.ContainsLowercaseDirectorySequence("/node_modules/")
 
 		if r.compilerOptions.PreserveSymlinks != core.TSTrue {
 			originalPath, resolvedFileName := r.getOriginalAndResolvedFileName(resolved.path)
@@ -2145,7 +2168,7 @@ func (r *resolutionState) readPackageJsonPeerDependencies(packageJsonInfo *packa
 	pnpApi := r.resolver.pnpApi
 	for _, name := range names {
 		var peerDependencyDirectory tspath.RootedDirectoryPath
-		if pnpApi != nil && !pnpApi.IsPathIgnored(packageDirectory.AsString()) {
+		if pnpApi != nil && pnpApi.IsPathManaged(packageDirectory.AsString()) {
 			peerDependencyPath, err := pnpApi.ResolveToUnqualified(name, packageDirectory.AsString())
 			if err != nil {
 				if r.tracer != nil {
@@ -2228,14 +2251,12 @@ func (r *resolutionState) conditionMatches(condition string) bool {
 	return IsApplicableVersionedTypesKey(condition)
 }
 
+// isExternalLibraryImport reports whether a module resolution found a library file: one that
+// PnP found as a package, or one in a node_modules folder whichever way it was reached. Files
+// of a dependency that a relative import or a `paths` mapping reaches outside node_modules
+// are program files, as they are for node_modules linkers.
 func (r *resolutionState) isExternalLibraryImport(resolved *resolved) bool {
-	if resolved == nil {
-		return false
-	}
-	if resolved.path.ContainsLowercaseDirectorySequence("/node_modules/") {
-		return true
-	}
-	return r.resolver.pnpApi != nil && r.resolver.pnpApi.IsInPnpModule(resolved.path.AsString(), r.containingDirectory.AsString())
+	return resolved != nil && (resolved.fromPnpLookup || resolved.path.ContainsLowercaseDirectorySequence("/node_modules/"))
 }
 
 func (r *resolutionState) getTraceFunc() func(m *diagnostics.Message, args ...any) {
@@ -2440,9 +2461,9 @@ func GetAutomaticTypeDirectiveNames(options *core.CompilerOptions, baseDirectory
 
 	// Walk the primary type lookup locations
 	var wildcardMatches []string
-	typeRoots, _ := options.GetEffectiveTypeRoots(baseDirectory)
+	typeRoots, fromConfig := options.GetEffectiveTypeRoots(baseDirectory)
 	if pnpApi != nil {
-		typeRoots, _ = pnpApi.AppendPnpTypeRoots(typeRoots, baseDirectory, options, false)
+		typeRoots, _ = pnpApi.AppendPnpTypeRoots(typeRoots, baseDirectory, options, fromConfig)
 	}
 	for _, root := range typeRoots {
 		if fs.DirectoryExists(root) {

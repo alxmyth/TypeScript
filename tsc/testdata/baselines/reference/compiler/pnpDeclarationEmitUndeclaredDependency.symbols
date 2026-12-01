@@ -1,0 +1,53 @@
+//// [tests/cases/compiler/pnpDeclarationEmitUndeclaredDependency.ts] ////
+
+=== /packages/app/index.ts ===
+import { makeDeep, makeInner, wrap } from "wrapper";
+>makeDeep : Symbol(makeDeep, Decl(index.ts, 0, 8))
+>makeInner : Symbol(makeInner, Decl(index.ts, 0, 18))
+>wrap : Symbol(wrap, Decl(index.ts, 0, 29))
+
+export const declared = wrap();
+>declared : Symbol(declared, Decl(index.ts, 2, 12))
+>wrap : Symbol(wrap, Decl(index.ts, 0, 29))
+
+export const otherVersion = makeInner();
+>otherVersion : Symbol(otherVersion, Decl(index.ts, 3, 12))
+>makeInner : Symbol(makeInner, Decl(index.ts, 0, 18))
+
+export const undeclared = makeDeep();
+>undeclared : Symbol(undeclared, Decl(index.ts, 4, 12))
+>makeDeep : Symbol(makeDeep, Decl(index.ts, 0, 8))
+
+=== /.yarn/cache/wrapper-npm-1.0.0-0123456789/node_modules/wrapper/index.d.ts ===
+import type { Inner } from "inner";
+>Inner : Symbol(Inner, Decl(index.d.ts, 0, 13))
+
+import type { Deep } from "deep";
+>Deep : Symbol(Deep, Decl(index.d.ts, 1, 13))
+
+export interface Wrapped { value: number }
+>Wrapped : Symbol(Wrapped, Decl(index.d.ts, 1, 33))
+>value : Symbol(Wrapped.value, Decl(index.d.ts, 2, 26))
+
+export declare function wrap(): Wrapped;
+>wrap : Symbol(wrap, Decl(index.d.ts, 2, 42))
+>Wrapped : Symbol(Wrapped, Decl(index.d.ts, 1, 33))
+
+export declare function makeInner(): Inner;
+>makeInner : Symbol(makeInner, Decl(index.d.ts, 3, 40))
+>Inner : Symbol(Inner, Decl(index.d.ts, 0, 13))
+
+export declare function makeDeep(): Deep;
+>makeDeep : Symbol(makeDeep, Decl(index.d.ts, 4, 43))
+>Deep : Symbol(Deep, Decl(index.d.ts, 1, 13))
+
+=== /.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner/index.d.ts ===
+export interface Inner { version: 1 }
+>Inner : Symbol(Inner, Decl(index.d.ts, 0, 0))
+>version : Symbol(Inner.version, Decl(index.d.ts, 0, 24))
+
+=== /.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep/index.d.ts ===
+export interface Deep { deep: true }
+>Deep : Symbol(Deep, Decl(index.d.ts, 0, 0))
+>deep : Symbol(Deep.deep, Decl(index.d.ts, 0, 23))
+

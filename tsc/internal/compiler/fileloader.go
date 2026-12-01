@@ -932,7 +932,13 @@ func (p *fileLoader) resolveImportsAndModuleAugmentations(ctx context.Context, t
 			isFromNodeModulesSearch := resolvedModule.IsExternalLibraryImport
 			// Don't treat redirected files as JS files.
 			isJsFile := !resolvedModule.ResolvedUsingExtraExtensions && !resolvedFileName.ExtensionIsOneOf(tspath.SupportedTSExtensionsWithJsonFlat) && p.projectReferences.getRedirectParsedCommandLineForResolution(ast.NewHasFileName(resolvedFileName, resolvedModule.ResolvedPath)) == nil
-			isJsFileFromNodeModules := isFromNodeModulesSearch && isJsFile && resolvedFileName.ContainsLowercaseDirectorySequence("/node_modules/")
+			// JS that a node_modules or PnP search found is library code, unless the search
+			// followed a symlink out of node_modules, as for a monorepo package linked into
+			// node_modules. TypeScript 5.9 makes the exception for any symlink; making it only
+			// for symlinks that start in node_modules keeps PnP workspaces library code even
+			// when a virtual instance resolves to its workspace's real path.
+			isJsFileFromNodeModules := isFromNodeModulesSearch && isJsFile &&
+				(resolvedFileName.ContainsLowercaseDirectorySequence("/node_modules/") || !resolvedModule.OriginalPath.ContainsLowercaseDirectorySequence("/node_modules/"))
 
 			// add file to program only if:
 			// - resolution was successful

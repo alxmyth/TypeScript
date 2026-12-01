@@ -457,6 +457,31 @@ func TestIsPathRelativeToParent(t *testing.T) {
 	}
 }
 
+func TestPnpPackageSubpath(t *testing.T) {
+	t.Parallel()
+	const root = tspath.RootedDirectoryPath("/repo/packages/lib")
+	tests := []struct {
+		path     string
+		expected string
+		ok       bool
+	}{
+		{path: "/repo/packages/lib", expected: "", ok: true},
+		{path: "/repo/packages/lib/index.d.ts", expected: "/index.d.ts", ok: true},
+		{path: "/repo/packages/lib/sub/dir", expected: "/sub/dir", ok: true},
+		// Outside the package: its name cannot reach these, so they must not become "lib".
+		{path: "/repo/packages/library/index.d.ts", ok: false},
+		{path: "/repo/packages/other/index.d.ts", ok: false},
+		{path: "../other/index", ok: false},
+	}
+
+	for _, test := range tests {
+		actual, ok := pnpPackageSubpath(root, test.path)
+		if actual != test.expected || ok != test.ok {
+			t.Errorf("pnpPackageSubpath(%q) = (%q, %v), expected (%q, %v)", test.path, actual, ok, test.expected, test.ok)
+		}
+	}
+}
+
 func TestTryGetModuleNameFromExportsOrImports(t *testing.T) {
 	t.Parallel()
 	t.Run("trailing separator target", func(t *testing.T) {

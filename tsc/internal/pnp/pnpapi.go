@@ -212,17 +212,6 @@ func (p *PnpApi) GetPackage(locator *Locator) *PackageInfo {
 	return packageInfo
 }
 
-// IsPathIgnored reports whether path is covered by the manifest's
-// ignorePatternData, i.e. it is not managed by PnP and should resolve through the
-// classic algorithm.
-func (p *PnpApi) IsPathIgnored(path string) bool {
-	if p.data() == nil || p.manifest.ignorePatternData == nil || path == "" {
-		return false
-	}
-	relativePath, ok := p.manifest.relativePath(path)
-	return ok && p.manifest.isRelativePathIgnored(relativePath)
-}
-
 // IsPathManaged reports whether modules imported from path resolve through PnP. Paths
 // covered by ignorePatternData, and paths outside the project that no package owns,
 // resolve through the classic node_modules algorithm instead.
@@ -521,6 +510,11 @@ func (p *PnpApi) IsInPnpModule(toFileName string, fromFileName string) bool {
 }
 
 func (p *PnpApi) AppendPnpTypeRoots(nmTypes []tspath.RootedDirectoryPath, currentDirectory tspath.RootedDirectoryPath, compilerOptions *core.CompilerOptions, nmFromConfig bool) ([]tspath.RootedDirectoryPath, bool) {
+	// Explicit typeRoots replace the default ones, as they do with the node_modules linkers.
+	if nmFromConfig {
+		return nmTypes, nmFromConfig
+	}
+
 	pnpTypes := p.GetPnpTypeRoots(compilerOptions.GetBaseDirFromOptions(currentDirectory))
 
 	if len(nmTypes) > 0 {
