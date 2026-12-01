@@ -442,15 +442,16 @@ func (s *Session) DidChangeWatchedFiles(ctx context.Context, changes []*lsproto.
 		case lsproto.FileChangeTypeCreated:
 			kind = FileChangeKindWatchCreate
 		case lsproto.FileChangeTypeChanged:
-			if s.pnpApi != nil && pnp.IsPnpLoaderFile(change.Uri.FileName().AsString()) {
-				kind = FileChangeKindPnpInstall
-			} else {
-				kind = FileChangeKindWatchChange
-			}
+			kind = FileChangeKindWatchChange
 		case lsproto.FileChangeTypeDeleted:
 			kind = FileChangeKindWatchDelete
 		default:
 			continue // Ignore unknown change types.
+		}
+		// An install writes .pnp.cjs, or only .pnp.data.json when the loader does not inline the data. A client may
+		// report a file that was replaced as created.
+		if s.pnpApi != nil && kind != FileChangeKindWatchDelete && pnp.IsPnpManifestFile(change.Uri.FileName().AsString()) {
+			kind = FileChangeKindPnpInstall
 		}
 		fileChanges = append(fileChanges, FileChange{
 			Kind: kind,
