@@ -1073,6 +1073,10 @@ func (l *LanguageService) getCompletionEntriesFromTypings(
 	}
 
 	if pnpPackages != nil {
+		// Explicit typeRoots replace the @types dependencies, as they do in resolution.
+		if len(options.TypeRoots) > 0 {
+			return
+		}
 		// The type packages visible to the script are the @types dependencies of its package.
 		for _, dependency := range pnpPackages.dependencyNames {
 			typeDirectoryName, ok := strings.CutPrefix(dependency, "@types/")
