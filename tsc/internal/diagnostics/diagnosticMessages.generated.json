@@ -1984,6 +1984,7 @@
     "no_package_found_for_path_0_20006": "no package found for path '{0}'",
     "Empty_specifier_Colon_0_20007": "Empty specifier: '{0}'",
     "Invalid_specifier_Colon_0_20008": "Invalid specifier: '{0}'",
+    "The_Yarn_PnP_manifest_0_cannot_be_used_Colon_1_20011": "The Yarn PnP manifest '{0}' cannot be used: {1}",
     "nodenext_if_module_is_nodenext_node16_if_module_is_node16_or_node18_otherwise_bundler_69010": "`nodenext` if `module` is `nodenext`; `node16` if `module` is `node16` or `node18`; otherwise, `bundler`.",
     "File_is_a_CommonJS_module_it_may_be_converted_to_an_ES_module_80001": "File is a CommonJS module; it may be converted to an ES module.",
     "This_constructor_function_may_be_converted_to_a_class_declaration_80002": "This constructor function may be converted to a class declaration.",

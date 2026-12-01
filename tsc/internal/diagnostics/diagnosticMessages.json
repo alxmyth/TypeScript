@@ -9055,5 +9055,9 @@
     "Invalid specifier: '{0}'": {
         "category": "Error",
         "code": 20008
+    },
+    "The Yarn PnP manifest '{0}' cannot be used: {1}": {
+        "category": "Error",
+        "code": 20011
     }
 }

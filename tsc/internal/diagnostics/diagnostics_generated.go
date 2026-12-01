@@ -3972,6 +3972,8 @@ var Empty_specifier_Colon_0 = &Message{code: 20007, category: CategoryError, key
 
 var Invalid_specifier_Colon_0 = &Message{code: 20008, category: CategoryError, key: "Invalid_specifier_Colon_0_20008", text: "Invalid specifier: '{0}'"}
 
+var The_Yarn_PnP_manifest_0_cannot_be_used_Colon_1 = &Message{code: 20011, category: CategoryError, key: "The_Yarn_PnP_manifest_0_cannot_be_used_Colon_1_20011", text: "The Yarn PnP manifest '{0}' cannot be used: {1}"}
+
 var X_nodenext_if_module_is_nodenext_node16_if_module_is_node16_or_node18_otherwise_bundler = &Message{code: 69010, category: CategoryMessage, key: "nodenext_if_module_is_nodenext_node16_if_module_is_node16_or_node18_otherwise_bundler_69010", text: "`nodenext` if `module` is `nodenext`; `node16` if `module` is `node16` or `node18`; otherwise, `bundler`."}
 
 var File_is_a_CommonJS_module_it_may_be_converted_to_an_ES_module = &Message{code: 80001, category: CategorySuggestion, key: "File_is_a_CommonJS_module_it_may_be_converted_to_an_ES_module_80001", text: "File is a CommonJS module; it may be converted to an ES module."}
@@ -6498,6 +6500,7 @@ var allMessages = [...]**Message{
 	&X_no_package_found_for_path_0,
 	&Empty_specifier_Colon_0,
 	&Invalid_specifier_Colon_0,
+	&The_Yarn_PnP_manifest_0_cannot_be_used_Colon_1,
 	&X_nodenext_if_module_is_nodenext_node16_if_module_is_node16_or_node18_otherwise_bundler,
 	&File_is_a_CommonJS_module_it_may_be_converted_to_an_ES_module,
 	&This_constructor_function_may_be_converted_to_a_class_declaration,

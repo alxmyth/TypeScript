@@ -9,6 +9,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/json"
 	"github.com/microsoft/TypeScript/tsc/internal/repo"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
+	"github.com/microsoft/TypeScript/tsc/internal/vfs"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/osvfs"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/vfstest"
 )
@@ -23,6 +24,14 @@ type TestCase struct {
 	Importer string `json:"importer"`
 	Expected string `json:"expected"`
 	It       string `json:"it"`
+}
+
+// newTestPnpApi returns an API whose manifest has been read.
+func newTestPnpApi(fs vfs.FS, manifest *PnpManifestData) *PnpApi {
+	pnpApi := &PnpApi{fs: fs, dirPath: manifest.dirPath}
+	pnpApi.once.Do(func() { pnpApi.manifest = manifest })
+	pnpApi.read.Store(true)
+	return pnpApi
 }
 
 func TestLoadPnPManifest(t *testing.T) {
@@ -78,7 +87,7 @@ func TestResolveUnqualified(t *testing.T) {
 
 		for _, tc := range testSuite.Tests {
 			parent := tspath.CombinePaths(tc.Importer, "fooo")
-			pnpApi := &PnpApi{fs: osvfs.FS(), url: "/path/to/project/.pnp.cjs", manifest: manifest}
+			pnpApi := newTestPnpApi(osvfs.FS(), manifest)
 
 			t.Run(tc.It, func(t *testing.T) {
 				t.Parallel()
@@ -127,7 +136,7 @@ func TestResolveToUnqualifiedNormalizesPackageLocation(t *testing.T) {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
 
-	pnpApi := &PnpApi{manifest: manifest}
+	pnpApi := newTestPnpApi(nil, manifest)
 	for _, tc := range []struct {
 		specifier string
 		expected  string
@@ -173,7 +182,7 @@ func TestFindLocatorOutsideProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
-	pnpApi := &PnpApi{manifest: manifest}
+	pnpApi := newTestPnpApi(nil, manifest)
 
 	for _, tc := range []struct {
 		path     string
@@ -219,7 +228,7 @@ func TestPathLookupsOfNonAbsolutePathsFindNoPackage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
-	pnpApi := &PnpApi{manifest: manifest}
+	pnpApi := newTestPnpApi(nil, manifest)
 
 	for _, path := range []string{
 		"Untitled-1", "src/index.ts", "./src", "../project/src",
@@ -251,7 +260,7 @@ func TestFindLocatorHonorsIgnorePatternData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
-	pnpApi := &PnpApi{manifest: manifest}
+	pnpApi := newTestPnpApi(nil, manifest)
 
 	for path, owner := range map[string]string{
 		"/project/src/index.ts":             "root",
@@ -294,7 +303,7 @@ func workProjectApi(t *testing.T, caseSensitivity tspath.CaseSensitivity) *PnpAp
 	if err != nil {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
-	return &PnpApi{fs: fs, manifest: manifest}
+	return newTestPnpApi(fs, manifest)
 }
 
 func TestFindLocatorFollowsTheFileSystemCaseSensitivity(t *testing.T) {
@@ -418,7 +427,7 @@ func TestFindLocatorMergesSharedLocationsLikeYarn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
-	pnpApi := &PnpApi{manifest: manifest}
+	pnpApi := newTestPnpApi(nil, manifest)
 
 	// A location belongs to its first package unless a later one is not discarded from
 	// lookups, and is skipped only when all its packages are discarded.
@@ -459,7 +468,7 @@ func TestResolveViaFallbackLikeYarn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to initialize PnP manifest: %v", err)
 		}
-		return &PnpApi{manifest: manifest}
+		return newTestPnpApi(nil, manifest)
 	}
 
 	const plugin = "/project/.yarn/cache/plugin/index.js"

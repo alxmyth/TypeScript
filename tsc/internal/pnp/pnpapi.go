@@ -10,7 +10,10 @@ package pnp
  */
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/diagnostics"
@@ -19,9 +22,27 @@ import (
 )
 
 type PnpApi struct {
-	fs       vfs.FS
-	url      string
+	fs  vfs.FS
+	url string
+	// dirPath is the folder of the .pnp.cjs that InitPnpApi found.
+	dirPath string
+
+	// The manifest is read when a path first needs it, and never again: RefreshManifest
+	// returns a new API instead. err is why the manifest cannot be used, if it cannot.
+	once     sync.Once
 	manifest *PnpManifestData
+	err      error
+	// read is set once the manifest has been read without error.
+	read atomic.Bool
+}
+
+// data reads the manifest, the first time only, and returns it, or nil if it cannot be used.
+func (p *PnpApi) data() *PnpManifestData {
+	p.once.Do(func() {
+		p.manifest, p.err = parseManifestFromPath(p.fs, p.dirPath)
+		p.read.Store(p.err == nil)
+	})
+	return p.manifest
 }
 
 func isNodeJSBuiltin(name string) bool {
@@ -56,28 +77,36 @@ func findBrokenPeerDependencies(specifier string, parent *Locator) []Locator {
 }
 
 func (p *PnpApi) GetManifestPath() string {
-	if p.manifest == nil {
-		return ""
-	}
-	return tspath.CombinePaths(p.manifest.dirPath, ".pnp.cjs")
+	return tspath.CombinePaths(p.dirPath, ".pnp.cjs")
 }
 
+// ManifestError reads the manifest, if no path has needed it yet, and returns why it cannot
+// be used, or nil if it can. Resolution reports such a manifest when a path first needs it.
+func (p *PnpApi) ManifestError() error {
+	if p.data() == nil {
+		return fmt.Errorf("the Yarn PnP manifest %s cannot be used: %w", p.GetManifestPath(), p.err)
+	}
+	return nil
+}
+
+// RefreshManifest returns a new API that looks for the manifest again, or nil if there is
+// none anymore. It leaves p unchanged, as requests may still be using it. When p has read a
+// manifest that can be used, it reads the new one at once, and returns an error instead of an
+// API if that one cannot be used: an install that fails, or is still writing .pnp.cjs and
+// .pnp.data.json, leaves such a manifest, and the caller keeps p until a later change makes
+// the manifest usable again. Otherwise the new API reads its manifest when a path first
+// needs it, as a new API does.
 func (p *PnpApi) RefreshManifest() (*PnpApi, error) {
-	var newData *PnpManifestData
-	var err error
-
-	if p.manifest == nil {
-		newData, err = p.findClosestPnpManifest()
-	} else {
-		newData, err = parseManifestFromPath(p.fs, p.manifest.dirPath)
+	next := InitPnpApi(p.fs, p.url)
+	if next == nil {
+		return nil, nil
 	}
-
-	if err != nil {
-		return nil, err
+	if p.read.Load() {
+		if err := next.ManifestError(); err != nil {
+			return nil, err
+		}
 	}
-
-	p.manifest = newData
-	return &PnpApi{fs: p.fs, url: p.url, manifest: newData}, nil
+	return next, nil
 }
 
 type PnpError struct {
@@ -86,8 +115,8 @@ type PnpError struct {
 }
 
 func (p *PnpApi) ResolveToUnqualified(specifier string, parentPath string) (string, *PnpError) {
-	if p.manifest == nil {
-		panic("ResolveToUnqualified called with no PnP manifest available")
+	if p.data() == nil {
+		return "", manifestError(p.dirPath, p.err.Error())
 	}
 
 	ident, modulePath, err := p.ParseBareIdentifier(specifier)
@@ -157,17 +186,17 @@ func (m *PnpManifestData) packagePath(packageLocation string, modulePath string)
 	return tspath.ResolvePathWithoutTrailingDirectorySeparator(m.locationBase(), packageLocation, "."+modulePath)
 }
 
-func (p *PnpApi) findClosestPnpManifest() (*PnpManifestData, error) {
+func (p *PnpApi) findClosestPnpManifest() (string, error) {
 	directoryPath := tspath.GetNormalizedAbsolutePath(p.url, tspath.RootedDirectoryPathFromNormalized("/"))
 
 	for {
 		pnpPath := tspath.CombinePaths(directoryPath, ".pnp.cjs")
 		if p.fs.FileExists(tspath.RootedFilePathFromAbsolute(pnpPath)) {
-			return parseManifestFromPath(p.fs, directoryPath)
+			return directoryPath, nil
 		}
 
 		if tspath.GetRootLength(directoryPath) == len(directoryPath) {
-			return nil, errors.New("no PnP manifest found")
+			return "", errors.New("no PnP manifest found")
 		}
 
 		directoryPath = tspath.GetDirectoryPath(directoryPath)
@@ -175,7 +204,7 @@ func (p *PnpApi) findClosestPnpManifest() (*PnpManifestData, error) {
 }
 
 func (p *PnpApi) GetPackage(locator *Locator) *PackageInfo {
-	packageInfo, ok := p.manifest.packageRegistry[*locator]
+	packageInfo, ok := p.data().packageRegistry[*locator]
 	if !ok {
 		panic(locator.Name + " should have an entry in the package registry")
 	}
@@ -187,7 +216,7 @@ func (p *PnpApi) GetPackage(locator *Locator) *PackageInfo {
 // ignorePatternData, i.e. it is not managed by PnP and should resolve through the
 // classic algorithm.
 func (p *PnpApi) IsPathIgnored(path string) bool {
-	if p.manifest == nil || p.manifest.ignorePatternData == nil || path == "" {
+	if p.data() == nil || p.manifest.ignorePatternData == nil || path == "" {
 		return false
 	}
 	relativePath, ok := p.manifest.relativePath(path)
@@ -197,15 +226,21 @@ func (p *PnpApi) IsPathIgnored(path string) bool {
 // IsPathManaged reports whether modules imported from path resolve through PnP. Paths
 // covered by ignorePatternData, and paths outside the project that no package owns,
 // resolve through the classic node_modules algorithm instead.
+//
+// A manifest that cannot be used manages every path: resolution then reports why, rather
+// than looking for node_modules folders that a Yarn project does not have.
 func (p *PnpApi) IsPathManaged(path string) bool {
-	return p.FindLocator(path) != nil
+	return p.data() == nil || p.FindLocator(path) != nil
 }
 
 // FindLocator returns the package that owns path, or nil when no package of the manifest
 // owns it: the path is covered by ignorePatternData, lies outside the project and outside
 // every package location, or is not absolute, such as the name of an editor's untitled
-// buffer or of a synthetic file.
+// buffer or of a synthetic file. It also returns nil when the manifest cannot be used.
 func (p *PnpApi) FindLocator(parentPath string) *Locator {
+	if p.data() == nil {
+		return nil
+	}
 	relativePath, ok := p.manifest.relativePath(parentPath)
 	if !ok || tspath.IsRootedDiskPath(relativePath) || p.manifest.isRelativePathIgnored(relativePath) {
 		return nil
@@ -262,6 +297,10 @@ func (m *PnpManifestData) isRelativePathIgnored(relativePath string) bool {
 }
 
 func (p *PnpApi) ResolveViaFallback(name string) *PackageDependency {
+	if p.data() == nil {
+		return nil
+	}
+
 	topLevelPkg := p.manifest.packageRegistry[Locator{Name: "", Reference: ""}]
 
 	if topLevelPkg != nil {
@@ -308,7 +347,7 @@ func (p *PnpApi) ParseBareIdentifier(specifier string) (ident string, modulePath
 }
 
 func (p *PnpApi) GetPnpTypeRoots(currentDirectory tspath.RootedDirectoryPath) []tspath.RootedDirectoryPath {
-	if p.manifest == nil {
+	if p.data() == nil {
 		return nil
 	}
 
@@ -360,7 +399,7 @@ func (p *PnpApi) GetPackageLocationAbsolutePath(packageInfo *PackageInfo) string
 		return ""
 	}
 
-	return p.manifest.packagePath(packageInfo.PackageLocation, "")
+	return p.data().packagePath(packageInfo.PackageLocation, "")
 }
 
 // Checks if toFileName is in a module defined in the dependencies of fromFileName
