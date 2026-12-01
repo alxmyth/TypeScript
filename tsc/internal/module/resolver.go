@@ -1302,6 +1302,11 @@ func (r *resolutionState) loadModuleFromPnpResolution(ext extensions, moduleName
 		if r.tracer != nil {
 			r.tracer.write(err.Message, err.Args...)
 		}
+		if err.IsManifestError() {
+			// Unlike an undeclared dependency, which the unresolved import reports, a manifest
+			// that cannot be used would otherwise leave every import failing without a reason.
+			r.diagnostics = append(r.diagnostics, ast.NewCompilerDiagnostic(err.Message, err.Args...))
+		}
 		return nil
 	}
 	if packageDirectory == "" {
