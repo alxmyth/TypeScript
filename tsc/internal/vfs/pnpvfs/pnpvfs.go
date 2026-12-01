@@ -72,7 +72,12 @@ func (pnpFS *pnpFS) Chtimes(path tspath.RootedPath, mtime time.Time, atime time.
 func (pnpFS *pnpFS) Realpath(path tspath.RootedPath) tspath.RootedPath {
 	realPath, hash, basePath := resolveVirtual(path.AsString())
 	fs, formattedPath, zipPath := getMatchingFS(pnpFS, realPath)
-	fullPath := zipPath + fs.Realpath(tspath.RootedPathFromNormalized(formattedPath)).AsString()
+	fullPath := fs.Realpath(tspath.RootedPathFromNormalized(formattedPath)).AsString()
+	if zipPath != "" {
+		// The archive root is "/" inside the archive; appending it verbatim
+		// would leave a trailing separator, which is not a normalized path.
+		fullPath = zipPath + strings.TrimSuffix(fullPath, "/")
+	}
 	return tspath.RootedPathFromNormalized(makeVirtualPath(basePath, hash, fullPath))
 }
 

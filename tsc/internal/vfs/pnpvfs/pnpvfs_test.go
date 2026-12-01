@@ -212,6 +212,21 @@ func TestPnpVfs_VirtualPathHandling(t *testing.T) {
 	assert.DeepEqual(t, entries.Directories, []string(nil))
 }
 
+func TestPnpVfs_RealpathOfArchiveRoot(t *testing.T) {
+	t.Parallel()
+
+	zipPath, fs := createTestZip(t, map[string]string{
+		"node_modules/pkg/package.json": `{"name": "pkg"}`,
+	})
+
+	assert.Equal(t, fs.Realpath(tspath.RootedPathFromAbsolute(zipPath)).AsString(), zipPath)
+	assert.Equal(t, fs.Realpath(tspath.RootedPathFromAbsolute(zipPath+"/node_modules")).AsString(), zipPath+"/node_modules")
+
+	dir, zipName := tspath.GetDirectoryPath(zipPath), tspath.GetBaseFileName(zipPath)
+	virtualRoot := dir + "/__virtual__/pkg-virtual-123456/0/" + zipName
+	assert.Equal(t, fs.Realpath(tspath.RootedPathFromAbsolute(virtualRoot)).AsString(), virtualRoot)
+}
+
 func TestPnpVfs_RealZipIntegration(t *testing.T) {
 	t.Parallel()
 
