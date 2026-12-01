@@ -74,9 +74,12 @@ func (pnpFS *pnpFS) Realpath(path tspath.RootedPath) tspath.RootedPath {
 	fs, formattedPath, zipPath := getMatchingFS(pnpFS, realPath)
 	fullPath := fs.Realpath(tspath.RootedPathFromNormalized(formattedPath)).AsString()
 	if zipPath != "" {
+		// Like Yarn's ZipOpenFS, resolve the symlinks in the archive's own path on the host,
+		// so that an archive reached through a symlinked directory has one real path.
 		// The archive root is "/" inside the archive; appending it verbatim
 		// would leave a trailing separator, which is not a normalized path.
-		fullPath = zipPath + strings.TrimSuffix(fullPath, "/")
+		zipRealPath := pnpFS.fs.Realpath(tspath.RootedPathFromNormalized(zipPath)).AsString()
+		fullPath = zipRealPath + strings.TrimSuffix(fullPath, "/")
 	}
 	return tspath.RootedPathFromNormalized(makeVirtualPath(basePath, hash, fullPath))
 }

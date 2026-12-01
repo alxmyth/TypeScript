@@ -3,6 +3,7 @@ package pnpvfs
 import (
 	"archive/zip"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,10 +15,19 @@ import (
 	"gotest.tools/v3/assert"
 )
 
+// canonicalTempDir returns a temporary directory by its real path, which Realpath returns
+// for its archives; on macOS the system's temporary directory is behind a symlink.
+func canonicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	assert.NilError(t, err)
+	return filepath.ToSlash(dir)
+}
+
 func createTestZip(t *testing.T, files map[string]string) (string, vfs.FS) {
 	t.Helper()
 
-	tmpDir := t.TempDir()
+	tmpDir := canonicalTempDir(t)
 	zipPath := tspath.CombinePaths(tmpDir, "test.zip")
 
 	file, err := os.Create(zipPath)
@@ -225,6 +235,34 @@ func TestPnpVfs_RealpathOfArchiveRoot(t *testing.T) {
 	dir, zipName := tspath.GetDirectoryPath(zipPath), tspath.GetBaseFileName(zipPath)
 	virtualRoot := dir + "/__virtual__/pkg-virtual-123456/0/" + zipName
 	assert.Equal(t, fs.Realpath(tspath.RootedPathFromAbsolute(virtualRoot)).AsString(), virtualRoot)
+}
+
+func TestPnpVfs_RealpathOfArchivesBehindSymlinks(t *testing.T) {
+	t.Parallel()
+
+	zipPath, fs := createTestZip(t, map[string]string{
+		"node_modules/pkg/index.d.ts": "export {};",
+	})
+	dir, zipName := tspath.GetDirectoryPath(zipPath), tspath.GetBaseFileName(zipPath)
+	linked := dir + "/linked"
+	assert.NilError(t, os.Symlink(dir, linked))
+	assert.NilError(t, os.Symlink(zipPath, dir+"/alias.zip"))
+
+	file := zipPath + "/node_modules/pkg/index.d.ts"
+	for _, p := range []string{
+		file,
+		linked + "/" + zipName + "/node_modules/pkg/index.d.ts",
+		dir + "/alias.zip/node_modules/pkg/index.d.ts",
+	} {
+		assert.Equal(t, fs.Realpath(tspath.RootedPathFromAbsolute(p)).AsString(), file, p)
+	}
+	assert.Equal(t, fs.Realpath(tspath.RootedPathFromAbsolute(linked+"/"+zipName)).AsString(), zipPath)
+
+	// Like Yarn's VirtualFS, Realpath keeps a virtual path under the virtual folder as written.
+	virtual := linked + "/__virtual__/pkg-virtual-123456/0/" + zipName + "/node_modules/pkg/index.d.ts"
+	realVirtual := linked + "/__virtual__/pkg-virtual-123456/1/" + zipName + "/node_modules/pkg/index.d.ts"
+	assert.Equal(t, fs.Realpath(tspath.RootedPathFromAbsolute(virtual)).AsString(), realVirtual)
+	assert.Assert(t, fs.FileExists(tspath.RootedFilePathFromAbsolute(realVirtual)))
 }
 
 func TestPnpVfs_RealZipIntegration(t *testing.T) {
