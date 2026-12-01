@@ -60,6 +60,11 @@ type packageLocator struct {
 
 type PnpManifestData struct {
 	dirPath string
+	// realDirPath is the real path of dirPath when the two differ: the project was reached
+	// through a symlink, or .pnp.cjs is itself one, as in a symlink forest such as Bazel's
+	// runfiles. Node loads .pnp.cjs by its real path, so Yarn resolves package locations
+	// against this directory.
+	realDirPath string
 
 	ignorePatternData      *regexp.Regexp
 	enableTopLevelFallback bool
@@ -96,6 +101,14 @@ func (data *PnpManifestData) locationKey(location string) string {
 	return location
 }
 
+// locationBase returns the directory that package locations are relative to.
+func (data *PnpManifestData) locationBase() string {
+	if data.realDirPath != "" {
+		return data.realDirPath
+	}
+	return data.dirPath
+}
+
 func parseManifestFromPath(fs vfs.FS, manifestDir string) (*PnpManifestData, error) {
 	pnpDataString := ""
 
@@ -110,7 +123,15 @@ func parseManifestFromPath(fs vfs.FS, manifestDir string) (*PnpManifestData, err
 		pnpDataString = dataString
 	}
 
-	return parseManifestFromData(pnpDataString, manifestDir, fs.CaseSensitivity())
+	manifest, err := parseManifestFromData(pnpDataString, manifestDir, fs.CaseSensitivity())
+	if err != nil {
+		return nil, err
+	}
+	pnpPath := tspath.CombinePaths(manifestDir, ".pnp.cjs")
+	if realPath := fs.Realpath(tspath.RootedPathFromAbsolute(pnpPath)).AsString(); realPath != pnpPath {
+		manifest.realDirPath = tspath.GetDirectoryPath(realPath)
+	}
+	return manifest, nil
 }
 
 func extractPnpDataStringFromPath(fs vfs.FS, path string) (string, error) {

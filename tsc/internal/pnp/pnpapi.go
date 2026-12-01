@@ -145,15 +145,16 @@ func (p *PnpApi) ResolveToUnqualified(specifier string, parentPath string) (stri
 
 	dependencyLocator := referenceOrAlias.Locator()
 	dependencyPkg := p.GetPackage(&dependencyLocator)
+	return p.manifest.packagePath(dependencyPkg.PackageLocation, modulePath), nil
+}
 
-	resolvedPath := tspath.ResolvePath(p.manifest.dirPath, dependencyPkg.PackageLocation)
-	if modulePath != "" {
-		// ParseBareIdentifier returns modulePath with a leading slash. Keep it
-		// relative to the package location instead of letting ResolvePath treat
-		// it as an absolute path.
-		resolvedPath = tspath.ResolvePath(resolvedPath, "."+modulePath)
-	}
-	return tspath.RemoveTrailingDirectorySeparator(resolvedPath), nil
+// packagePath returns the path of modulePath, "" or "/sub/path" as ParseBareIdentifier
+// returns it, inside the package at packageLocation, normalized and without a trailing
+// separator.
+func (m *PnpManifestData) packagePath(packageLocation string, modulePath string) string {
+	// Keep modulePath relative to the package location rather than letting ResolvePath
+	// treat it as an absolute path.
+	return tspath.ResolvePathWithoutTrailingDirectorySeparator(m.locationBase(), packageLocation, "."+modulePath)
 }
 
 func (p *PnpApi) findClosestPnpManifest() (*PnpManifestData, error) {
@@ -234,11 +235,20 @@ func (p *PnpApi) FindLocator(parentPath string) *Locator {
 // not absolute, which names no file of the project. On a case-insensitive file system, path
 // can be in other letter case than the manifest and the disk use, such as a working
 // directory typed that way, which os.Getwd keeps, and still name a file of the project.
+//
+// A project found through a symlink has two directories: the manifest directory as found
+// and its real path. Paths below either are relative to it, so that a file keeps its
+// package once TypeScript follows the symlinks of its path. Other paths are relative to
+// the real path, like the package locations outside the project.
 func (m *PnpManifestData) relativePath(path string) (string, bool) {
 	if tspath.GetRootLength(path) == 0 {
 		return "", false
 	}
-	return tspath.GetRelativePathFromDirectory(m.dirPath, path, m.caseSensitivity()), true
+	relative := tspath.GetRelativePathFromDirectory(m.dirPath, path, m.caseSensitivity())
+	if m.realDirPath != "" && isOutsideProject(relative) {
+		relative = tspath.GetRelativePathFromDirectory(m.realDirPath, path, m.caseSensitivity())
+	}
+	return relative, true
 }
 
 func isOutsideProject(relativePath string) bool {
@@ -313,7 +323,7 @@ func (p *PnpApi) GetPnpTypeRoots(currentDirectory tspath.RootedDirectoryPath) []
 			dependencyLocator := dep.Locator()
 			packageInfo := p.GetPackage(&dependencyLocator)
 			typeRoots = append(typeRoots, tspath.RootedDirectoryPathFromAbsolute(tspath.GetDirectoryPath(
-				tspath.ResolvePath(p.manifest.dirPath, packageInfo.PackageLocation),
+				p.manifest.packagePath(packageInfo.PackageLocation, ""),
 			)))
 		}
 	}
@@ -350,8 +360,7 @@ func (p *PnpApi) GetPackageLocationAbsolutePath(packageInfo *PackageInfo) string
 		return ""
 	}
 
-	packageLocation := packageInfo.PackageLocation
-	return tspath.RemoveTrailingDirectorySeparator(tspath.ResolvePath(p.manifest.dirPath, packageLocation))
+	return p.manifest.packagePath(packageInfo.PackageLocation, "")
 }
 
 // Checks if toFileName is in a module defined in the dependencies of fromFileName

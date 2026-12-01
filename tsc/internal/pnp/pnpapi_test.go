@@ -338,6 +338,64 @@ func TestFindLocatorFollowsTheFileSystemCaseSensitivity(t *testing.T) {
 	}
 }
 
+func TestLookupsThroughSymlinkedManifestDirectory(t *testing.T) {
+	t.Parallel()
+
+	// Yarn resolves package locations against the real directory of .pnp.cjs, where Node
+	// loads it from, and so does TypeScript once it follows the symlinks of a resolved file.
+	// The manifest can still be found through a symlink: a working directory entered through
+	// one, or a symlink forest like Bazel's runfiles, whose .pnp.cjs is itself one.
+	fs := vfstest.FromMap(map[string]any{
+		"/real/project/.pnp.cjs": "",
+		"/real/project/.pnp.data.json": `{
+			"ignorePatternData": "^\\.yarn\\/sdks(\\/|$)",
+			"packageRegistryData": [
+				["root", [["workspace:.", {"packageLocation": "./", "linkType": "SOFT"}]]],
+				["a", [["workspace:packages/a", {"packageLocation": "./packages/a/", "packageDependencies": [["ms", "npm:2.1.3"]], "linkType": "SOFT"}]]],
+				["ms", [["npm:2.1.3", {"packageLocation": "../global/cache/ms-npm-2.1.3-abc.zip/node_modules/ms/", "linkType": "HARD"}]]]
+			]
+		}`,
+		"/real/project/packages/a/index.ts":   "",
+		"/links/project":                      vfstest.Symlink("/real/project"),
+		"/forest/project/.pnp.cjs":            vfstest.Symlink("/real/project/.pnp.cjs"),
+		"/forest/project/.pnp.data.json":      vfstest.Symlink("/real/project/.pnp.data.json"),
+		"/forest/project/packages/a/index.ts": vfstest.Symlink("/real/project/packages/a/index.ts"),
+	}, tspath.CaseSensitive)
+
+	const ms = "/real/global/cache/ms-npm-2.1.3-abc.zip/node_modules/ms"
+	for _, dir := range []string{"/links/project", "/forest/project"} {
+		pnpApi := InitPnpApi(fs, dir+"/packages/a")
+		if pnpApi == nil {
+			t.Fatalf("no PnP manifest found from %s", dir)
+		}
+		for path, expected := range map[string]string{
+			dir + "/packages/a/index.ts":        "a",
+			"/real/project/packages/a/index.ts": "a",
+			"/real/project":                     "root",
+			ms + "/index.js":                    "ms",
+			// The location of ms read relative to where the manifest was found, which
+			// is not where Yarn put it.
+			tspath.GetDirectoryPath(dir) + "/global/cache/ms-npm-2.1.3-abc.zip/node_modules/ms/index.js": "",
+		} {
+			got := ""
+			if locator := pnpApi.FindLocator(path); locator != nil {
+				got = locator.Name
+			}
+			if got != expected {
+				t.Errorf("manifest found at %s: FindLocator(%q): expected %q, got %q", dir, path, expected, got)
+			}
+		}
+		for _, issuer := range []string{dir + "/packages/a/index.ts", "/real/project/packages/a/index.ts"} {
+			if resolved, err := pnpApi.ResolveToUnqualified("ms", issuer); err != nil || resolved != ms {
+				t.Errorf("manifest found at %s: expected ms to resolve from %s to %s, got %q, %v", dir, issuer, ms, resolved, err)
+			}
+		}
+		if pnpApi.IsPathManaged("/real/project/.yarn/sdks/typescript/lib/typescript.js") {
+			t.Errorf("manifest found at %s: expected the real path of an ignored file to be ignored", dir)
+		}
+	}
+}
+
 func TestFindLocatorMergesSharedLocationsLikeYarn(t *testing.T) {
 	t.Parallel()
 
