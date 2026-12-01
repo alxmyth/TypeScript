@@ -460,16 +460,6 @@ func (p *PnpApi) GetPackageLocationAbsolutePath(packageInfo *PackageInfo) string
 	return p.data().packagePath(packageInfo.PackageLocation, "")
 }
 
-// FindPackageDirectory returns the directory of the package that owns path, without a
-// trailing separator, or "" when no package of the manifest owns it.
-func (p *PnpApi) FindPackageDirectory(path string) string {
-	locator := p.FindLocator(path)
-	if locator == nil {
-		return ""
-	}
-	return p.GetPackageLocationAbsolutePath(p.GetPackage(locator))
-}
-
 // GetDependencyNames returns the names under which the package that owns parentPath
 // imports its dependencies, in manifest order, or nil when no package owns it. The
 // package's entry for itself is left out, and so are peer dependencies that its parent does

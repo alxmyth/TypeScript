@@ -550,7 +550,7 @@ func TestParseScopedPackageWithLongSubpath(t *testing.T) {
 	}
 }
 
-func TestFindPackageDirectoryAndDependencyNames(t *testing.T) {
+func TestGetDependencyNames(t *testing.T) {
 	t.Parallel()
 
 	manifest, err := parseManifestFromData(`{
@@ -596,19 +596,6 @@ func TestFindPackageDirectoryAndDependencyNames(t *testing.T) {
 	pnpApi := newTestPnpApi(nil, manifest)
 
 	const pkgDirectory = "/project/.yarn/cache/pkg-npm-1.0.0-abc.zip/node_modules/pkg"
-	for path, expected := range map[string]string{
-		"/project":                        "/project",
-		"/project/src/index.ts":           "/project",
-		"/project/packages/lib/src/a.ts":  "/project/packages/lib",
-		pkgDirectory + "/dist/index.d.ts": pkgDirectory,
-		"/project/.yarn/sdks/tsserver.js": "",
-		"/elsewhere/file.ts":              "",
-	} {
-		if got := pnpApi.FindPackageDirectory(path); got != expected {
-			t.Errorf("FindPackageDirectory(%q): expected %q, got %q", path, expected, got)
-		}
-	}
-
 	// A package's own entry and peer dependencies that nothing provides are not dependencies
 	// it can import.
 	for path, expected := range map[string][]string{
