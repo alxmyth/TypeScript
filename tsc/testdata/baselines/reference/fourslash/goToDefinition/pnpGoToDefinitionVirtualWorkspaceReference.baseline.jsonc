@@ -1,0 +1,12 @@
+// === goToDefinition ===
+// === /packages/the-lib/src/index.ts ===
+// import type { PeerOptions } from "@scope/peer";
+// <|export class [|Store|] {
+//     [|constructor(public options?: PeerOptions) {}|]
+// }|>
+// 
+
+// === /packages/app/src/index.ts ===
+// import { Store } from "@scope/lib";
+// export const store = new /*GOTO DEF*/Store();
+// 
