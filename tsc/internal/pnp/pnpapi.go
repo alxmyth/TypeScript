@@ -89,8 +89,9 @@ func (p *PnpApi) ManifestError() error {
 	return nil
 }
 
-// RefreshManifest returns a new API that looks for the manifest again, or nil if there is
-// none anymore. It leaves p unchanged, as requests may still be using it. When p has read a
+// RefreshManifest returns a new API that looks for the manifest again. It leaves p unchanged,
+// as requests may still be using it. A manifest that is gone is an error, not the end of PnP:
+// an install deletes and rewrites it, and the caller keeps p until it is back. When p has read a
 // manifest that can be used, it reads the new one at once, and returns an error instead of an
 // API if that one cannot be used: an install that fails, or is still writing .pnp.cjs and
 // .pnp.data.json, leaves such a manifest, and the caller keeps p until a later change makes
@@ -99,7 +100,7 @@ func (p *PnpApi) ManifestError() error {
 func (p *PnpApi) RefreshManifest() (*PnpApi, error) {
 	next := InitPnpApi(p.fs, p.url)
 	if next == nil {
-		return nil, nil
+		return nil, fmt.Errorf("the Yarn PnP manifest %s no longer exists", p.GetManifestPath())
 	}
 	if p.read.Load() {
 		if err := next.ManifestError(); err != nil {

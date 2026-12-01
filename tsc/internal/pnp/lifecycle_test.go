@@ -173,11 +173,28 @@ func TestRefreshManifestLeavesTheAPIUnchanged(t *testing.T) {
 		t.Errorf("expected the original API to keep the old manifest, got %q, %v", path, err)
 	}
 
+	// An install after git clean -fdx deletes the manifest for a while. A refresh then must
+	// fail, so that the caller keeps the API it has, rather than turn PnP off.
 	if err := fs.Remove("/p/.pnp.cjs"); err != nil {
 		t.Fatal(err)
 	}
-	if gone, err := refreshed.RefreshManifest(); err != nil || gone != nil {
-		t.Errorf("expected no API once the manifest is deleted, got %v, %v", gone, err)
+	if gone, err := refreshed.RefreshManifest(); gone != nil || err == nil || !strings.Contains(err.Error(), "/p/.pnp.cjs no longer exists") {
+		t.Errorf("expected the refresh to fail, naming the deleted manifest, got %v, %v", gone, err)
+	}
+	if path, err := refreshed.ResolveToUnqualified("added", "/p/src"); err != nil || path != "/p/added" {
+		t.Errorf("expected the API to keep the manifest it read, got %q, %v", path, err)
+	}
+
+	// Once the install writes the manifest again, a refresh reads it.
+	if err := fs.WriteFile("/p/.pnp.cjs", splitLoader); err != nil {
+		t.Fatal(err)
+	}
+	back, err := refreshed.RefreshManifest()
+	if err != nil || back == nil {
+		t.Fatalf("expected a refreshed API, got %v, %v", back, err)
+	}
+	if path, err := back.ResolveToUnqualified("added", "/p/src"); err != nil || path != "/p/added" {
+		t.Errorf("expected the new API to read the manifest written again, got %q, %v", path, err)
 	}
 }
 

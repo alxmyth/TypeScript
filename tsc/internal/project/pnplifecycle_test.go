@@ -137,6 +137,35 @@ func TestPnpHalfWrittenInstallKeepsThePreviousManifest(t *testing.T) {
 	assert.Assert(t, !programHasFile(t, session, pnpIndexURI, "/repo/packages/b/index.d.ts"))
 }
 
+// A reinstall after git clean -fdx deletes the manifest, and its .pnp.data.json may be written
+// before .pnp.cjs is. A refresh in that window must keep the previous API and its watch, so
+// that PnP comes back once the install has written .pnp.cjs.
+func TestPnpReinstallKeepsThePreviousManifestWhileItIsGone(t *testing.T) {
+	t.Parallel()
+	files := pnpRepoFiles("a")
+	session, utils := setupPnpSession(t, files, "/repo")
+	ctx := context.Background()
+	session.DidOpenFile(ctx, pnpIndexURI, 1, files["/repo/src/index.ts"].(string), lsproto.LanguageKindTypeScript)
+	assert.Assert(t, programHasFile(t, session, pnpIndexURI, "/repo/packages/a/index.d.ts"))
+
+	assert.NilError(t, utils.FS().Remove("/repo/.pnp.cjs"))
+	assert.NilError(t, utils.FS().WriteFile("/repo/.pnp.data.json", pnpManifestData("a", "b")))
+	session.DidChangeWatchedFiles(ctx, []*lsproto.FileEvent{
+		{Type: lsproto.FileChangeTypeDeleted, Uri: "file:///repo/.pnp.cjs"},
+		{Type: lsproto.FileChangeTypeCreated, Uri: "file:///repo/.pnp.data.json"},
+	})
+	assert.Assert(t, programHasFile(t, session, pnpIndexURI, "/repo/packages/a/index.d.ts"))
+	session.WaitForBackgroundTasks()
+	assert.Assert(t, strings.Contains(utils.Logs(), "Failed to refresh PnP manifest: the Yarn PnP manifest /repo/.pnp.cjs no longer exists"), utils.Logs())
+	assert.Assert(t, pnpManifestWatchMatches(t, utils, "/repo/.pnp.cjs"))
+
+	assert.NilError(t, utils.FS().WriteFile("/repo/.pnp.cjs", pnpSplitLoader))
+	session.DidChangeWatchedFiles(ctx, []*lsproto.FileEvent{
+		{Type: lsproto.FileChangeTypeCreated, Uri: "file:///repo/.pnp.cjs"},
+	})
+	assert.Assert(t, programHasFile(t, session, pnpIndexURI, "/repo/packages/b/index.d.ts"))
+}
+
 // pnpManifestWatchMatches reports whether a glob that the session has the client watch for
 // PnP manifest files, and has not taken back, matches path.
 func pnpManifestWatchMatches(t *testing.T, utils *projecttestutil.SessionUtils, path string) bool {
