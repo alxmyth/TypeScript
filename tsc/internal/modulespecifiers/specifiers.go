@@ -768,45 +768,31 @@ func tryGetModuleNameAsPnpPackage(
 		return ""
 	}
 
-	pnpPackageName := ""
 	fromLocator := pnpApi.FindLocator(importingSourceFile.FileName().AsString())
 	toLocator := pnpApi.FindLocator(pathObj.FileName.AsString())
-	parts := GetNodeModulePathParts(pathObj.FileName)
-
-	if fromLocator != nil && toLocator != nil {
-		// Don't use the package name when the imported file is inside
-		// the source directory (prefer a relative path instead)
-		if *fromLocator == *toLocator {
-			return ""
-		}
-
-		fromInfo := pnpApi.GetPackage(fromLocator)
-
-		for i := range fromInfo.PackageDependencies {
-			dep := fromInfo.PackageDependencies[i]
-			depLocator := dep.Locator()
-			if depLocator.Name == toLocator.Name && depLocator.Reference == toLocator.Reference {
-				pnpPackageName = dep.Ident
-				break
-			}
-		}
-
-		if parts == nil {
-			toInfo := pnpApi.GetPackage(toLocator)
-			packageRootDirectory := tspath.RootedDirectoryPathFromAbsolute(pnpApi.GetPackageLocationAbsolutePath(toInfo))
-			packageRelativePath, ok := pathObj.FileName.RelativeTo(packageRootDirectory)
-			if !ok {
-				return ""
-			}
-			parts = &NodeModulePathParts{
-				TopLevelNodeModulesDirectory: packageRootDirectory.AsPath().Directory(),
-				PackageRootDirectory:         packageRootDirectory,
-				PackageRelativePath:          packageRelativePath,
-			}
-		}
+	// Don't use the package name when the imported file is inside
+	// the source directory (prefer a relative path instead)
+	if fromLocator == nil || toLocator == nil || *fromLocator == *toLocator {
+		return ""
 	}
-
-	if parts == nil {
+	// Name the package only by the importer's dependency that Yarn resolves to it, never by
+	// its directory name. Without one, the caller falls back to other kinds of specifiers.
+	pnpPackageName := pnpApi.GetDependencyName(fromLocator, toLocator)
+	if pnpPackageName == "" {
+		return ""
+	}
+	packageRootDirectory := tspath.RootedDirectoryPathFromAbsolute(pnpApi.GetPackageLocationAbsolutePath(pnpApi.GetPackage(toLocator)))
+	packageRelativePath, ok := pathObj.FileName.RelativeTo(packageRootDirectory)
+	if !ok {
+		return ""
+	}
+	// subpath returns the path of a file or directory of the package relative to its root:
+	// "" for the root itself and "/sub/path" below it.
+	packageRootPrefix := tspath.EnsureTrailingDirectorySeparator(packageRootDirectory.AsString())
+	subpath := func(path string) string {
+		if rest, ok := strings.CutPrefix(path, packageRootPrefix); ok {
+			return "/" + rest
+		}
 		return ""
 	}
 
@@ -818,22 +804,14 @@ func tryGetModuleNameAsPnpPackage(
 	isPackageRootPath := false
 	if !packageNameOnly {
 		var moduleFileName tspath.RootedFilePath
-		packageRootDirectory := parts.PackageRootDirectory
-		relativeComponents := strings.Split(parts.PackageRelativePath.AsString(), "/")
+		directory := packageRootDirectory
+		relativeComponents := strings.Split(packageRelativePath.AsString(), "/")
 		for i := 0; ; i++ {
-			packageName := pnpPackageName
-			if packageName == "" {
-				packagePath, ok := packageRootDirectory.AsPath().RelativeTo(parts.TopLevelNodeModulesDirectory)
-				if !ok {
-					return ""
-				}
-				packageName = packagePath.AsString()
-			}
 			// If the module could be imported by a directory name, use that directory's name
 			pkgJsonResults := tryDirectoryWithPackageJson(
+				directory,
 				packageRootDirectory,
-				parts.PackageRootDirectory,
-				packageName,
+				pnpPackageName+subpath(directory.AsString()),
 				pathObj,
 				importingSourceFile,
 				host,
@@ -865,7 +843,7 @@ func tryGetModuleNameAsPnpPackage(
 				moduleSpecifier = processEnding(moduleFileName.AsModuleSpecifier(), moduleFileName, allowedEndings, options, host).AsString()
 				break
 			}
-			packageRootDirectory = packageRootDirectory.ResolveDirectory(relativeComponents[i])
+			directory = directory.ResolveDirectory(relativeComponents[i])
 		}
 	}
 
@@ -874,12 +852,7 @@ func tryGetModuleNameAsPnpPackage(
 	}
 
 	// If the module was found in @types, get the actual Node package name
-	nodeModulesDirectoryName := strings.TrimPrefix(moduleSpecifier, tspath.EnsureTrailingDirectorySeparator(parts.TopLevelNodeModulesDirectory.AsString()))
-	if pnpPackageName != "" {
-		nodeModulesDirectoryName = pnpPackageName + strings.TrimPrefix(moduleSpecifier, parts.PackageRootDirectory.AsString())
-	}
-
-	return tspath.ToModuleSpecifier(module.GetPackageNameFromTypesPackageName(nodeModulesDirectoryName))
+	return tspath.ToModuleSpecifier(module.GetPackageNameFromTypesPackageName(pnpPackageName + subpath(moduleSpecifier)))
 }
 
 func tryGetModuleNameAsNodeModule(

@@ -1,0 +1,55 @@
+//// [tests/cases/compiler/pnpDeclarationEmitScopedVirtualWorkspace.ts] ////
+
+=== /packages/app/index.ts ===
+import { makeStore, makeWidget } from "mid";
+>makeStore : Symbol(makeStore, Decl(index.ts, 0, 8))
+>makeWidget : Symbol(makeWidget, Decl(index.ts, 0, 19))
+
+export const store = makeStore();
+>store : Symbol(store, Decl(index.ts, 2, 12))
+>makeStore : Symbol(makeStore, Decl(index.ts, 0, 8))
+
+export const widget = makeWidget();
+>widget : Symbol(widget, Decl(index.ts, 3, 12))
+>makeWidget : Symbol(makeWidget, Decl(index.ts, 0, 19))
+
+=== /packages/peer/index.d.ts ===
+export interface PeerOptions { verbose: boolean }
+>PeerOptions : Symbol(PeerOptions, Decl(index.d.ts, 0, 0))
+>verbose : Symbol(PeerOptions.verbose, Decl(index.d.ts, 0, 30))
+
+=== /packages/the-lib/index.d.ts ===
+import type { PeerOptions } from "@scope/peer";
+>PeerOptions : Symbol(PeerOptions, Decl(index.d.ts, 0, 13))
+
+export declare class Store {
+>Store : Symbol(Store, Decl(index.d.ts, 0, 47))
+
+    private items;
+>items : Symbol(Store.items, Decl(index.d.ts, 1, 28))
+
+    options: PeerOptions;
+>options : Symbol(Store.options, Decl(index.d.ts, 2, 18))
+>PeerOptions : Symbol(PeerOptions, Decl(index.d.ts, 0, 13))
+}
+
+=== /packages/the-lib/lib/widget.d.ts ===
+export interface Widget { name: string }
+>Widget : Symbol(Widget, Decl(widget.d.ts, 0, 0))
+>name : Symbol(Widget.name, Decl(widget.d.ts, 0, 25))
+
+=== /packages/middle/index.d.ts ===
+import type { Store } from "@scope/lib";
+>Store : Symbol(Store, Decl(index.d.ts, 0, 13))
+
+import type { Widget } from "@scope/lib/lib/widget";
+>Widget : Symbol(Widget, Decl(index.d.ts, 1, 13))
+
+export declare function makeStore(): Store;
+>makeStore : Symbol(makeStore, Decl(index.d.ts, 1, 52))
+>Store : Symbol(Store, Decl(index.d.ts, 0, 13))
+
+export declare function makeWidget(): Widget;
+>makeWidget : Symbol(makeWidget, Decl(index.d.ts, 2, 43))
+>Widget : Symbol(Widget, Decl(index.d.ts, 1, 13))
+

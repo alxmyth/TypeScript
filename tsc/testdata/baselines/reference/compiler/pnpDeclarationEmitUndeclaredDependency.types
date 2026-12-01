@@ -1,0 +1,51 @@
+//// [tests/cases/compiler/pnpDeclarationEmitUndeclaredDependency.ts] ////
+
+=== /packages/app/index.ts ===
+import { makeDeep, makeInner, wrap } from "wrapper";
+>makeDeep : () => import("../../.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep/index.js").Deep
+>makeInner : () => import("../../.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner/index.js").Inner
+>wrap : () => import("wrapper").Wrapped
+
+export const declared = wrap();
+>declared : import("wrapper").Wrapped
+>wrap() : import("wrapper").Wrapped
+>wrap : () => import("wrapper").Wrapped
+
+export const otherVersion = makeInner();
+>otherVersion : import("../../.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner").Inner
+>makeInner() : import("../../.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner").Inner
+>makeInner : () => import("../../.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner").Inner
+
+export const undeclared = makeDeep();
+>undeclared : import("../../.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep").Deep
+>makeDeep() : import("../../.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep").Deep
+>makeDeep : () => import("../../.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep").Deep
+
+=== /.yarn/cache/wrapper-npm-1.0.0-0123456789/node_modules/wrapper/index.d.ts ===
+import type { Inner } from "inner";
+>Inner : Inner
+
+import type { Deep } from "deep";
+>Deep : Deep
+
+export interface Wrapped { value: number }
+>value : number
+
+export declare function wrap(): Wrapped;
+>wrap : () => Wrapped
+
+export declare function makeInner(): Inner;
+>makeInner : () => Inner
+
+export declare function makeDeep(): Deep;
+>makeDeep : () => Deep
+
+=== /.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner/index.d.ts ===
+export interface Inner { version: 1 }
+>version : 1
+
+=== /.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep/index.d.ts ===
+export interface Deep { deep: true }
+>deep : true
+>true : true
+

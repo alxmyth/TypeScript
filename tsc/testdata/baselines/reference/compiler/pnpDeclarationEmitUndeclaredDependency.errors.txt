@@ -1,0 +1,121 @@
+/packages/app/index.ts(4,14): error TS2883: The inferred type of 'otherVersion' cannot be named without a reference to 'Inner' from '../../.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner'. This is likely not portable. A type annotation is necessary.
+/packages/app/index.ts(5,14): error TS2883: The inferred type of 'undeclared' cannot be named without a reference to 'Deep' from '../../.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep'. This is likely not portable. A type annotation is necessary.
+
+
+==== /tsconfig.json (0 errors) ====
+    {
+      "files": ["packages/app/index.ts"]
+    }
+    
+==== /packages/app/index.ts (2 errors) ====
+    import { makeDeep, makeInner, wrap } from "wrapper";
+    
+    export const declared = wrap();
+    export const otherVersion = makeInner();
+                 ~~~~~~~~~~~~
+!!! error TS2883: The inferred type of 'otherVersion' cannot be named without a reference to 'Inner' from '../../.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner'. This is likely not portable. A type annotation is necessary.
+    export const undeclared = makeDeep();
+                 ~~~~~~~~~~
+!!! error TS2883: The inferred type of 'undeclared' cannot be named without a reference to 'Deep' from '../../.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep'. This is likely not portable. A type annotation is necessary.
+    
+==== /.pnp.cjs (0 errors) ====
+    module.exports = {};
+    
+==== /.pnp.data.json (0 errors) ====
+    {
+      "dependencyTreeRoots": [
+        {"name": "project", "reference": "workspace:."},
+        {"name": "app", "reference": "workspace:packages/app"}
+      ],
+      "ignorePatternData": null,
+      "enableTopLevelFallback": false,
+      "fallbackPool": [],
+      "fallbackExclusionList": [],
+      "packageRegistryData": [
+        ["project", [
+          ["workspace:.", {
+            "packageLocation": "./",
+            "packageDependencies": [["project", "workspace:."]],
+            "linkType": "SOFT"
+          }]
+        ]],
+        ["app", [
+          ["workspace:packages/app", {
+            "packageLocation": "./packages/app/",
+            "packageDependencies": [
+              ["app", "workspace:packages/app"],
+              ["inner", "npm:2.0.0"],
+              ["wrapper", "npm:1.0.0"]
+            ],
+            "linkType": "SOFT"
+          }]
+        ]],
+        ["wrapper", [
+          ["npm:1.0.0", {
+            "packageLocation": "./.yarn/cache/wrapper-npm-1.0.0-0123456789/node_modules/wrapper/",
+            "packageDependencies": [
+              ["deep", "npm:1.0.0"],
+              ["inner", "npm:1.0.0"],
+              ["wrapper", "npm:1.0.0"]
+            ],
+            "linkType": "HARD"
+          }]
+        ]],
+        ["inner", [
+          ["npm:1.0.0", {
+            "packageLocation": "./.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner/",
+            "packageDependencies": [["inner", "npm:1.0.0"]],
+            "linkType": "HARD"
+          }],
+          ["npm:2.0.0", {
+            "packageLocation": "./.yarn/cache/inner-npm-2.0.0-0123456789/node_modules/inner/",
+            "packageDependencies": [["inner", "npm:2.0.0"]],
+            "linkType": "HARD"
+          }]
+        ]],
+        ["deep", [
+          ["npm:1.0.0", {
+            "packageLocation": "./.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep/",
+            "packageDependencies": [["deep", "npm:1.0.0"]],
+            "linkType": "HARD"
+          }]
+        ]]
+      ]
+    }
+    
+==== /.yarn/cache/wrapper-npm-1.0.0-0123456789/node_modules/wrapper/package.json (0 errors) ====
+    { "name": "wrapper", "version": "1.0.0", "types": "./index.d.ts" }
+    
+==== /.yarn/cache/wrapper-npm-1.0.0-0123456789/node_modules/wrapper/index.d.ts (0 errors) ====
+    import type { Inner } from "inner";
+    import type { Deep } from "deep";
+    export interface Wrapped { value: number }
+    export declare function wrap(): Wrapped;
+    export declare function makeInner(): Inner;
+    export declare function makeDeep(): Deep;
+    
+==== /.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner/package.json (0 errors) ====
+    { "name": "inner", "version": "1.0.0", "types": "./index.d.ts" }
+    
+==== /.yarn/cache/inner-npm-1.0.0-0123456789/node_modules/inner/index.d.ts (0 errors) ====
+    export interface Inner { version: 1 }
+    
+==== /.yarn/cache/inner-npm-2.0.0-0123456789/node_modules/inner/package.json (0 errors) ====
+    { "name": "inner", "version": "2.0.0", "types": "./index.d.ts" }
+    
+==== /.yarn/cache/inner-npm-2.0.0-0123456789/node_modules/inner/index.d.ts (0 errors) ====
+    export interface Inner { version: 2 }
+    
+==== /.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep/package.json (0 errors) ====
+    { "name": "deep", "version": "1.0.0", "types": "./index.d.ts" }
+    
+==== /.yarn/cache/deep-npm-1.0.0-0123456789/node_modules/deep/index.d.ts (0 errors) ====
+    export interface Deep { deep: true }
+    
+==== /packages/app/package.json (0 errors) ====
+    {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": { "inner": "2.0.0", "wrapper": "1.0.0" }
+    }
+    
