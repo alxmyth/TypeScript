@@ -10,6 +10,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/repo"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/osvfs"
+	"github.com/microsoft/TypeScript/tsc/internal/vfs/vfstest"
 )
 
 type TestSuite struct {
@@ -44,7 +45,7 @@ func TestLoadPnPManifest(t *testing.T) {
 			if err != nil {
 				t.Fatalf("failed to parse manifest: %v", err)
 			}
-			_, err = parseManifestFromData(pnpDataString, tspath.GetDirectoryPath(tc.path))
+			_, err = parseManifestFromData(pnpDataString, tspath.GetDirectoryPath(tc.path), tspath.CaseSensitive)
 			if err != nil {
 				t.Fatalf("failed to parse manifest: %v", err)
 			}
@@ -70,7 +71,7 @@ func TestResolveUnqualified(t *testing.T) {
 		testSuite := &suites[si]
 
 		rawManifest := &testSuite.Manifest
-		manifest, err := parseManifestFromData(rawManifest.String(), "/path/to/project")
+		manifest, err := parseManifestFromData(rawManifest.String(), "/path/to/project", tspath.CaseSensitive)
 		if err != nil {
 			t.Fatalf("failed to init pnp manifest for suite %d: %v", si, err)
 		}
@@ -121,7 +122,7 @@ func TestResolveToUnqualifiedNormalizesPackageLocation(t *testing.T) {
 				"linkType": "HARD"
 			}]]]
 		]
-	}`, "/path/to/project")
+	}`, "/path/to/project", tspath.CaseSensitive)
 	if err != nil {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
@@ -168,7 +169,7 @@ func TestFindLocatorOutsideProject(t *testing.T) {
 				"linkType": "SOFT"
 			}]]]
 		]
-	}`, "/work/project")
+	}`, "/work/project", tspath.CaseSensitive)
 	if err != nil {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
@@ -214,7 +215,7 @@ func TestPathLookupsOfNonAbsolutePathsFindNoPackage(t *testing.T) {
 
 	manifest, err := parseManifestFromData(`{
 		"packageRegistryData": [["root", [["workspace:.", {"packageLocation": "./", "linkType": "SOFT"}]]]]
-	}`, "/project")
+	}`, "/project", tspath.CaseSensitive)
 	if err != nil {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
@@ -246,7 +247,7 @@ func TestFindLocatorHonorsIgnorePatternData(t *testing.T) {
 			["dep", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/dep/node_modules/dep/", "linkType": "HARD"}]]],
 			["portal", [["portal:../elsewhere::locator=root%40workspace%3A.", {"packageLocation": "../elsewhere/", "linkType": "SOFT"}]]]
 		]
-	}`, "/project")
+	}`, "/project", tspath.CaseSensitive)
 	if err != nil {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
@@ -271,6 +272,72 @@ func TestFindLocatorHonorsIgnorePatternData(t *testing.T) {
 	}
 }
 
+// workProjectApi returns the PnP API of a project at /work/Project, with a workspace, a
+// zipped dependency and a portal outside the project, on a file system with the given
+// case sensitivity.
+func workProjectApi(t *testing.T, caseSensitivity tspath.CaseSensitivity) *PnpApi {
+	t.Helper()
+	// The loader does not inline the data, which is then read from .pnp.data.json.
+	fs := vfstest.FromMap(map[string]string{"/work/Project/.pnp.cjs": "", "/work/Project/.pnp.data.json": `{
+		"dependencyTreeRoots": [{"name": "root", "reference": "workspace:."}],
+		"enableTopLevelFallback": false,
+		"fallbackPool": [],
+		"fallbackExclusionList": [],
+		"packageRegistryData": [
+			["root", [["workspace:.", {"packageLocation": "./", "packageDependencies": [["a", "workspace:packages/a"]], "linkType": "SOFT"}]]],
+			["a", [["workspace:packages/a", {"packageLocation": "./packages/a/", "packageDependencies": [["ms", "npm:2.1.3"]], "linkType": "SOFT"}]]],
+			["ms", [["npm:2.1.3", {"packageLocation": "./.yarn/cache/ms-npm-2.1.3-abc.zip/node_modules/ms/", "linkType": "HARD"}]]],
+			["portal", [["portal:../Portal::locator=root%40workspace%3A.", {"packageLocation": "../Portal/", "linkType": "SOFT"}]]]
+		]
+	}`}, caseSensitivity)
+	manifest, err := parseManifestFromPath(fs, "/work/Project")
+	if err != nil {
+		t.Fatalf("failed to initialize PnP manifest: %v", err)
+	}
+	return &PnpApi{fs: fs, manifest: manifest}
+}
+
+func TestFindLocatorFollowsTheFileSystemCaseSensitivity(t *testing.T) {
+	t.Parallel()
+
+	insensitive := workProjectApi(t, tspath.CaseInsensitive)
+	sensitive := workProjectApi(t, tspath.CaseSensitive)
+
+	for _, tc := range []struct {
+		path                   string
+		insensitive, sensitive string
+	}{
+		{"/work/Project/packages/a/src/index.ts", "a", "a"},
+		// A working directory typed with other letter case than the disk has, which
+		// os.Getwd keeps, below the manifest directory and in it.
+		{"/work/Project/PACKAGES/A/src/index.ts", "a", "root"},
+		{"/work/project/packages/a/src/index.ts", "a", ""},
+		{"/WORK/PROJECT/Packages/A", "a", ""},
+		{"/work/project/.yarn/cache/ms-npm-2.1.3-abc.zip/node_modules/ms/index.js", "ms", ""},
+		{"/work/project/src/index.ts", "root", ""},
+		{"/work/portal/index.js", "portal", ""},
+		{"/work/projectx/src/index.ts", "", ""},
+	} {
+		for _, api := range []struct {
+			pnpApi   *PnpApi
+			expected string
+		}{{insensitive, tc.insensitive}, {sensitive, tc.sensitive}} {
+			got := ""
+			if locator := api.pnpApi.FindLocator(tc.path); locator != nil {
+				got = locator.Name
+			}
+			if got != api.expected {
+				t.Errorf("FindLocator(%q) on a file system with case sensitivity %v: expected %q, got %q", tc.path, api.pnpApi.fs.CaseSensitivity(), api.expected, got)
+			}
+		}
+	}
+
+	resolved, resolveErr := insensitive.ResolveToUnqualified("ms", "/work/project/PACKAGES/A/src/index.ts")
+	if resolveErr != nil || resolved != "/work/Project/.yarn/cache/ms-npm-2.1.3-abc.zip/node_modules/ms" {
+		t.Errorf("expected ms to resolve from a mis-cased issuer, got %q, %v", resolved, resolveErr)
+	}
+}
+
 func TestFindLocatorMergesSharedLocationsLikeYarn(t *testing.T) {
 	t.Parallel()
 
@@ -289,7 +356,7 @@ func TestFindLocatorMergesSharedLocationsLikeYarn(t *testing.T) {
 			["discarded-a", [["npm:1.0.0", {"packageLocation": "./discarded/", "linkType": "HARD", "discardFromLookup": true}]]],
 			["discarded-b", [["npm:1.0.0", {"packageLocation": "./discarded/", "linkType": "HARD", "discardFromLookup": true}]]]
 		]
-	}`, "/project")
+	}`, "/project", tspath.CaseSensitive)
 	if err != nil {
 		t.Fatalf("failed to initialize PnP manifest: %v", err)
 	}
@@ -330,7 +397,7 @@ func TestResolveViaFallbackLikeYarn(t *testing.T) {
 				["top", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/top/", "linkType": "HARD"}]]],
 				["pooled", [["npm:1.0.0", {"packageLocation": "./.yarn/cache/pooled/", "linkType": "HARD"}]]]
 			]
-		}`, "/project")
+		}`, "/project", tspath.CaseSensitive)
 		if err != nil {
 			t.Fatalf("failed to initialize PnP manifest: %v", err)
 		}

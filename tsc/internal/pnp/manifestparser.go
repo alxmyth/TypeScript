@@ -70,9 +70,30 @@ type PnpManifestData struct {
 	dependencyTreeRootSet map[Locator]struct{}
 
 	packageRegistry map[Locator]*PackageInfo
-	// packageLocators maps each package location, written as in the manifest ("./path/"),
-	// to the package that owns the paths below it.
+	// packageLocators maps each package location, written as in the manifest ("./path/")
+	// and keyed by locationKey, to the package that owns the paths below it.
 	packageLocators map[string]*packageLocator
+
+	// caseInsensitive is set when the manifest comes from a case-insensitive file system.
+	// Locations that differ only in case name one directory there, so packageLocators keys
+	// them folded like tspath.ToFileNameLowerCase.
+	caseInsensitive bool
+}
+
+func (data *PnpManifestData) caseSensitivity() tspath.CaseSensitivity {
+	if data.caseInsensitive {
+		return tspath.CaseInsensitive
+	}
+	return tspath.CaseSensitive
+}
+
+// locationKey returns the key of packageLocators for a package location written as in the
+// manifest: the location itself, or folded on a case-insensitive file system.
+func (data *PnpManifestData) locationKey(location string) string {
+	if data.caseInsensitive {
+		return tspath.ToFileNameLowerCase(location)
+	}
+	return location
 }
 
 func parseManifestFromPath(fs vfs.FS, manifestDir string) (*PnpManifestData, error) {
@@ -89,7 +110,7 @@ func parseManifestFromPath(fs vfs.FS, manifestDir string) (*PnpManifestData, err
 		pnpDataString = dataString
 	}
 
-	return parseManifestFromData(pnpDataString, manifestDir)
+	return parseManifestFromData(pnpDataString, manifestDir, fs.CaseSensitivity())
 }
 
 func extractPnpDataStringFromPath(fs vfs.FS, path string) (string, error) {
@@ -117,13 +138,15 @@ func extractPnpDataStringFromPath(fs vfs.FS, path string) (string, error) {
 	return b.String(), nil
 }
 
-func parseManifestFromData(pnpDataString string, manifestDir string) (*PnpManifestData, error) {
+// parseManifestFromData parses the manifest of the project at manifestDir, on a file system
+// with the given case sensitivity.
+func parseManifestFromData(pnpDataString string, manifestDir string, caseSensitivity tspath.CaseSensitivity) (*PnpManifestData, error) {
 	var rawData map[string]any
 	if err := json.Unmarshal([]byte(pnpDataString), &rawData); err != nil {
 		return nil, fmt.Errorf("failed to parse JSON PnP data: %w", err)
 	}
 
-	pnpData, err := parsePnpManifest(rawData, manifestDir)
+	pnpData, err := parsePnpManifest(rawData, manifestDir, caseSensitivity)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse PnP data: %w", err)
 	}
@@ -132,7 +155,7 @@ func parseManifestFromData(pnpDataString string, manifestDir string) (*PnpManife
 }
 
 // TODO add error handling for corrupted data
-func parsePnpManifest(rawData map[string]any, manifestDir string) (*PnpManifestData, error) {
+func parsePnpManifest(rawData map[string]any, manifestDir string, caseSensitivity tspath.CaseSensitivity) (*PnpManifestData, error) {
 	data := &PnpManifestData{
 		dirPath:               manifestDir,
 		fallbackPool:          make(map[string]*PackageDependency),
@@ -140,6 +163,7 @@ func parsePnpManifest(rawData map[string]any, manifestDir string) (*PnpManifestD
 		dependencyTreeRootSet: make(map[Locator]struct{}),
 		packageRegistry:       make(map[Locator]*PackageInfo),
 		packageLocators:       make(map[string]*packageLocator),
+		caseInsensitive:       caseSensitivity.IsCaseInsensitive(),
 	}
 
 	if roots, ok := rawData["dependencyTreeRoots"].([]any); ok {
@@ -215,7 +239,7 @@ func parsePnpManifest(rawData map[string]any, manifestDir string) (*PnpManifestD
 // from lookups only if all its packages are.
 func (data *PnpManifestData) addPackage(locator Locator, info *PackageInfo) {
 	data.packageRegistry[locator] = info
-	location := info.PackageLocation
+	location := data.locationKey(info.PackageLocation)
 	entry := data.packageLocators[location]
 	if entry == nil {
 		data.packageLocators[location] = &packageLocator{locator: locator, discardFromLookup: info.DiscardFromLookup}

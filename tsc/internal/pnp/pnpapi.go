@@ -211,12 +211,13 @@ func (p *PnpApi) FindLocator(parentPath string) *Locator {
 	}
 
 	// Like Yarn, look the path up among the package locations, written "./path/" or
-	// "../path/", and then each of its parent directories.
+	// "../path/", and then each of its parent directories. On a case-insensitive file
+	// system, where the locations are folded, look its folded form up.
 	location := relativePath
 	if !isOutsideProject(relativePath) {
 		location = "./" + relativePath
 	}
-	location = tspath.EnsureTrailingDirectorySeparator(location)
+	location = p.manifest.locationKey(tspath.EnsureTrailingDirectorySeparator(location))
 	for {
 		if entry := p.manifest.packageLocators[location]; entry != nil && !entry.discardFromLookup {
 			return &entry.locator
@@ -230,12 +231,14 @@ func (p *PnpApi) FindLocator(parentPath string) *Locator {
 }
 
 // relativePath returns path relative to the project directory, or false for a path that is
-// not absolute, which names no file of the project.
+// not absolute, which names no file of the project. On a case-insensitive file system, path
+// can be in other letter case than the manifest and the disk use, such as a working
+// directory typed that way, which os.Getwd keeps, and still name a file of the project.
 func (m *PnpManifestData) relativePath(path string) (string, bool) {
 	if tspath.GetRootLength(path) == 0 {
 		return "", false
 	}
-	return tspath.GetRelativePathFromDirectory(m.dirPath, path, tspath.CaseSensitive), true
+	return tspath.GetRelativePathFromDirectory(m.dirPath, path, m.caseSensitivity()), true
 }
 
 func isOutsideProject(relativePath string) bool {
