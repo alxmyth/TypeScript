@@ -370,6 +370,9 @@ func (p *PnpApi) GetPnpTypeRoots(currentDirectory tspath.RootedDirectoryPath) []
 	return typeRoots
 }
 
+// IsImportable reports whether the package that owns fromFileName declares a dependency on the
+// package that owns toFileName, which editor features offer to import. Like the package.json
+// filter of node_modules packages, it leaves out packages that only the fallbacks provide.
 func (p *PnpApi) IsImportable(fromFileName string, toFileName string) bool {
 	fromLocator := p.FindLocator(fromFileName)
 	toLocator := p.FindLocator(toFileName)
@@ -378,20 +381,86 @@ func (p *PnpApi) IsImportable(fromFileName string, toFileName string) bool {
 		return false
 	}
 
-	fromInfo := p.GetPackage(fromLocator)
-	for _, dep := range fromInfo.PackageDependencies {
-		if dep.Reference == toLocator.Reference {
-			if dep.IsAlias() && dep.AliasName == toLocator.Name {
-				return true
-			}
+	return p.declaredDependencyName(p.GetPackage(fromLocator), toLocator) != ""
+}
 
-			if dep.Ident == toLocator.Name {
-				return true
-			}
+// GetDependencyName returns the name under which the package from imports the package to,
+// both of which FindLocator returned: the name of the dependency it declares on to, or "" if
+// it declares none. A dependency on a virtual instance of a workspace or portal also names
+// the package at its own path, which the resolver uses for it (see
+// DevirtualizeWorkspacePath). A cache package with peer dependencies is named only by the
+// instance the dependency resolves to.
+func (p *PnpApi) GetDependencyName(from *Locator, to *Locator) string {
+	return p.declaredDependencyName(p.GetPackage(from), to)
+}
+
+// declaredDependencyName returns the name of the dependency that the package whose entry in
+// the package registry is fromInfo declares on the package to, or "". A dependency on a
+// virtual instance of a workspace or portal counts as a dependency on the package itself.
+func (p *PnpApi) declaredDependencyName(fromInfo *PackageInfo, to *Locator) string {
+	target := p.devirtualizeWorkspaceLocator(*to)
+	for _, dependency := range fromInfo.PackageDependencies {
+		if locator := dependency.Locator(); locator.Name == to.Name && p.devirtualizeWorkspaceLocator(locator) == target {
+			return dependency.Ident
 		}
 	}
+	return ""
+}
 
-	return false
+// DevirtualizeWorkspacePath returns the path that path, a path inside a virtual instance of
+// a workspace or portal, has in the package's own directory, and any other path unchanged.
+// Yarn creates a virtual instance of a package for each set of peer dependencies its parents
+// provide, at a path under .yarn/__virtual__ that maps to the package's directory. Loading a
+// workspace or portal from its own path gives it one identity however it is reached, by name
+// or through paths and project references, as the symlinks of the node_modules and pnpm
+// linkers do. Cache packages keep their virtual paths, since their peer dependencies resolve
+// only from there.
+func (p *PnpApi) DevirtualizeWorkspacePath(path string) string {
+	// Yarn requires virtual folders to be named __virtual__.
+	if !strings.Contains(path, "/__virtual__/") {
+		return path
+	}
+	locator := p.FindLocator(path)
+	if locator == nil {
+		return path
+	}
+	return p.devirtualizePackagePath(path, locator)
+}
+
+// devirtualizePackagePath returns the path that path, a path inside the package at locator, has
+// in the workspace or portal that locator is a virtual instance of, and path itself for any
+// other package. On a case-insensitive file system, path may spell the package's directory in
+// another case than the manifest does.
+func (p *PnpApi) devirtualizePackagePath(path string, locator *Locator) string {
+	base := p.devirtualizeWorkspaceLocator(*locator)
+	if base == *locator {
+		return path
+	}
+	virtualDirectory := p.GetPackageLocationAbsolutePath(p.GetPackage(locator))
+	subPath, ok := p.manifest.caseSensitivity().TrimPrefix(path, virtualDirectory)
+	if !ok || subPath != "" && subPath[0] != '/' {
+		return path
+	}
+	return p.GetPackageLocationAbsolutePath(p.GetPackage(&base)) + subPath
+}
+
+// devirtualizeWorkspaceLocator returns the workspace or portal that locator is a virtual
+// instance of, and locator itself for any other package.
+func (p *PnpApi) devirtualizeWorkspaceLocator(locator Locator) Locator {
+	// Virtual references are "virtual:<hash>#<base reference>", and base references such as
+	// patch: ones may contain "#" themselves.
+	virtual, baseReference, ok := strings.Cut(locator.Reference, "#")
+	if !ok || !strings.HasPrefix(virtual, "virtual:") {
+		return locator
+	}
+	base := Locator{Name: locator.Name, Reference: baseReference}
+	if !strings.HasPrefix(baseReference, "portal:") && !isDependencyTreeRoot(p.manifest, &base) {
+		return locator
+	}
+	if _, ok := p.manifest.packageRegistry[base]; !ok {
+		return locator
+	}
+	return base
 }
 
 func (p *PnpApi) GetPackageLocationAbsolutePath(packageInfo *PackageInfo) string {
