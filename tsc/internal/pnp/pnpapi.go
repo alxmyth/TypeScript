@@ -337,6 +337,12 @@ func (p *PnpApi) ParseBareIdentifier(specifier string) (ident string, modulePath
 }
 
 func (p *PnpApi) GetPnpTypeRoots(currentDirectory tspath.RootedDirectoryPath) []tspath.RootedDirectoryPath {
+	return p.scopedTypeRoots(currentDirectory, "@types")
+}
+
+// scopedTypeRoots returns the folder of each scope/* dependency of the package that owns
+// currentDirectory: the type roots that its node_modules/<scope> would be.
+func (p *PnpApi) scopedTypeRoots(currentDirectory tspath.RootedDirectoryPath, scope string) []tspath.RootedDirectoryPath {
 	if p.data() == nil {
 		return nil
 	}
@@ -348,7 +354,7 @@ func (p *PnpApi) GetPnpTypeRoots(currentDirectory tspath.RootedDirectoryPath) []
 
 	var typeRoots []tspath.RootedDirectoryPath
 	for _, dep := range p.GetPackage(currentPackage).PackageDependencies {
-		if strings.HasPrefix(dep.Ident, "@types/") && dep.Reference != "" {
+		if strings.HasPrefix(dep.Ident, scope+"/") && dep.Reference != "" {
 			dependencyLocator := dep.Locator()
 			packageInfo := p.GetPackage(&dependencyLocator)
 			typeRoots = append(typeRoots, tspath.RootedDirectoryPathFromAbsolute(tspath.GetDirectoryPath(
@@ -502,8 +508,18 @@ func (p *PnpApi) IsInPnpModule(toFileName string, fromFileName string) bool {
 
 func (p *PnpApi) AppendPnpTypeRoots(nmTypes []tspath.RootedDirectoryPath, currentDirectory tspath.RootedDirectoryPath, compilerOptions *core.CompilerOptions, nmFromConfig bool) ([]tspath.RootedDirectoryPath, bool) {
 	// Explicit typeRoots replace the default ones, as they do with the node_modules linkers.
+	// PnP creates no node_modules, so a configured node_modules/<scope> folder stands for the
+	// <scope> dependencies of the package that owns the folder containing node_modules.
 	if nmFromConfig {
-		return nmTypes, nmFromConfig
+		typeRoots := make([]tspath.RootedDirectoryPath, 0, len(nmTypes))
+		for _, root := range nmTypes {
+			typeRoots = append(typeRoots, root)
+			scope, nodeModules := root.BaseName(), root.AsPath().Directory()
+			if strings.HasPrefix(scope, "@") && nodeModules.BaseName() == "node_modules" {
+				typeRoots = append(typeRoots, p.scopedTypeRoots(nodeModules.AsPath().Directory(), scope)...)
+			}
+		}
+		return typeRoots, nmFromConfig
 	}
 
 	pnpTypes := p.GetPnpTypeRoots(compilerOptions.GetBaseDirFromOptions(currentDirectory))

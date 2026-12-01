@@ -1,6 +1,7 @@
 package fourslash_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/microsoft/TypeScript/tsc/internal/fourslash"
@@ -10,10 +11,36 @@ import (
 
 func TestPnpTypeRootsCompletions(t *testing.T) {
 	t.Parallel()
-	defer testutil.RecoverAndFail(t, "Panic on fourslash test")
 	// Explicit typeRoots replace the @types dependencies of the package in resolution, so
-	// completions must not offer those dependencies either.
-	const content = `
+	// completions must not offer those dependencies either, unless a configured
+	// node_modules/@types stands for them, as resolution takes it to.
+	tests := []struct {
+		name      string
+		typeRoots string
+		expected  []fourslash.CompletionsExpectedItem
+	}{
+		{"local", `["./types"]`, []fourslash.CompletionsExpectedItem{"local-lib"}},
+		{"node_modules", `["./types", "./node_modules/@types"]`, []fourslash.CompletionsExpectedItem{"local-lib", "dep-c"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			defer testutil.RecoverAndFail(t, "Panic on fourslash test")
+			f, done := fourslash.NewFourslash(t, nil /*capabilities*/, strings.Replace(pnpTypeRootsContent, "TYPE_ROOTS", test.typeRoots, 1))
+			defer done()
+			f.VerifyCompletions(t, "types", &fourslash.CompletionsExpectedList{
+				IsIncomplete: false,
+				ItemDefaults: &fourslash.CompletionsExpectedItemDefaults{
+					CommitCharacters: &[]string{},
+					EditRange:        Ignored,
+				},
+				Items: &fourslash.CompletionsExpectedItems{Unsorted: test.expected},
+			})
+		})
+	}
+}
+
+const pnpTypeRootsContent = `
 // @filename: /.pnp.cjs
 // @noOpen: true
 module.exports = {};
@@ -44,7 +71,7 @@ module.exports = {};
 
 // @filename: /tsconfig.json
 // @noOpen: true
-{ "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "typeRoots": ["./types"] }, "include": ["src"] }
+{ "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "typeRoots": TYPE_ROOTS }, "include": ["src"] }
 
 // @filename: /types/local-lib/index.d.ts
 // @noOpen: true
@@ -62,14 +89,3 @@ export declare const c: number;
 /// <reference types="/*types*/" />
 export {};
 `
-	f, done := fourslash.NewFourslash(t, nil /*capabilities*/, content)
-	defer done()
-	f.VerifyCompletions(t, "types", &fourslash.CompletionsExpectedList{
-		IsIncomplete: false,
-		ItemDefaults: &fourslash.CompletionsExpectedItemDefaults{
-			CommitCharacters: &[]string{},
-			EditRange:        Ignored,
-		},
-		Items: &fourslash.CompletionsExpectedItems{Unsorted: []fourslash.CompletionsExpectedItem{"local-lib"}},
-	})
-}

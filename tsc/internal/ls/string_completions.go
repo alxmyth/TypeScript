@@ -1066,15 +1066,19 @@ func (l *LanguageService) getCompletionEntriesFromTypings(
 	options := program.Options()
 	seen := make(map[string]bool)
 
-	typeRoots, _ := options.GetEffectiveTypeRoots(program.BaseDirectory())
+	typeRoots, fromConfig := options.GetEffectiveTypeRoots(program.BaseDirectory())
+	if pnpPackages != nil && fromConfig {
+		// Explicit typeRoots replace the @types dependencies, as they do in resolution, which
+		// maps a configured node_modules/<scope> to the <scope> dependencies.
+		typeRoots, _ = pnpPackages.pnpApi.AppendPnpTypeRoots(typeRoots, program.BaseDirectory(), options, fromConfig)
+	}
 
 	for _, root := range typeRoots {
 		l.getCompletionEntriesFromTypingsDirectories(root, options, fragmentDirectory, extensionOptions, program, seen, result)
 	}
 
 	if pnpPackages != nil {
-		// Explicit typeRoots replace the @types dependencies, as they do in resolution.
-		if len(options.TypeRoots) > 0 {
+		if fromConfig {
 			return
 		}
 		// The type packages visible to the script are the @types dependencies of its package.
