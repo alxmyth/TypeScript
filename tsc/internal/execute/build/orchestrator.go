@@ -85,6 +85,8 @@ type Orchestrator struct {
 
 	// fswatch event-based watching
 	wm *watchmanager.WatchManager
+	// pnpManifest holds the Yarn PnP API that builds resolve modules with, or is nil without PnP.
+	pnpManifest *watchmanager.PnpManifest
 	// order sorted by dependency depth, to reduce how often builders block on upstream projects
 	scheduleOrder []*BuildTask
 }
@@ -194,6 +196,7 @@ func (o *Orchestrator) createBuildTasks(ctx context.Context, oldTasks *collectio
 			path := o.caseSensitivity.PathKey(tspath.RootedPath(config))
 			var task *BuildTask
 			var buildInfo *buildInfoEntry
+			var pnpManifestChange tspath.RootedFilePath
 			if oldTasks != nil {
 				if existing, ok := oldTasks.Load(path); ok {
 					if !existing.dirty {
@@ -204,6 +207,7 @@ func (o *Orchestrator) createBuildTasks(ctx context.Context, oldTasks *collectio
 							_ = existing.contentMapperProject.Close()
 						}
 						buildInfo = existing.buildInfoEntry
+						pnpManifestChange = existing.pnpManifestChange
 					}
 				}
 			}
@@ -211,6 +215,7 @@ func (o *Orchestrator) createBuildTasks(ctx context.Context, oldTasks *collectio
 				task = &BuildTask{config: config, path: path, isInitialCycle: oldTasks == nil}
 				task.pending.Store(true)
 				task.buildInfoEntry = buildInfo
+				task.pnpManifestChange = pnpManifestChange
 			}
 			if _, loaded := o.tasks.LoadOrStore(path, task); loaded {
 				return
@@ -572,6 +577,11 @@ func (o *Orchestrator) Watch(ctx context.Context) {
 
 	o.wm.Unlock()
 
+	// No watch existed during the first build, so a manifest that Yarn wrote meanwhile raised no event.
+	if o.pnpManifest.Changed(o.opts.Sys.FS()) {
+		o.DoCycle(ctx)
+	}
+
 	if o.opts.Testing == nil {
 		o.wm.RunLoop(ctx, o.DoCycle)
 	}
@@ -860,6 +870,11 @@ func (o *Orchestrator) computeDesiredWatches() map[tspath.RootedDirectoryPath]bo
 		}
 	}
 
+	// Yarn rewrites the PnP manifest on every install, which can change how any import resolves
+	if dir := o.pnpManifest.Dir(); dir != "" {
+		o.addProgramFileWatchDir(desiredDirs, dir)
+	}
+
 	return o.wm.ResolveDesiredDirs(desiredDirs.Dirs())
 }
 
@@ -915,8 +930,9 @@ func (o *Orchestrator) DoCycle(ctx context.Context) {
 
 	changedPaths, overflow := o.wm.DrainEvents()
 	hasEvents := len(changedPaths) > 0 || overflow
+	changedPnpManifest := o.pnpManifest.Update(o.opts.Sys.FS(), o.opts.Sys.Writer())
 
-	if !hasEvents {
+	if !hasEvents && changedPnpManifest == "" {
 		if o.wm.DebugLog != nil {
 			fmt.Fprintf(o.wm.DebugLog, "[watch] DoCycle: no events, skipping\n")
 		}
@@ -926,8 +942,8 @@ func (o *Orchestrator) DoCycle(ctx context.Context) {
 	var needsConfigUpdate atomic.Bool
 	var needsUpdate atomic.Bool
 
-	if overflow {
-		// Overflow: reset all tasks to force a full rebuild.
+	if overflow || changedPnpManifest != "" {
+		// Overflow: reset all tasks to force a full rebuild. A new PnP manifest can change how any import resolves.
 		o.rangeTask(func(path tspath.PathKey, task *BuildTask) {
 			task.resetConfig(o, path)
 			task.built = make(chan struct{})
@@ -952,6 +968,13 @@ func (o *Orchestrator) DoCycle(ctx context.Context) {
 	}
 	if ctx.Err() != nil {
 		return
+	}
+	if changedPnpManifest != "" {
+		// Outputs do not record which modules a project resolved through the manifest, so the timestamps that tell
+		// whether a project is up to date cannot tell whether the new manifest affects it.
+		for _, task := range o.order {
+			task.pnpManifestChange = changedPnpManifest
+		}
 	}
 
 	o.buildOrClean(ctx)
@@ -1130,6 +1153,8 @@ func NewOrchestrator(opts Options) *Orchestrator {
 		mTimes: &collections.SyncMap[tspath.PathKey, time.Time]{},
 	}
 	if opts.Command.CompilerOptions.Watch.IsTrue() {
+		// Only watch mode reloads the manifest.
+		orchestrator.pnpManifest = watchmanager.NewPnpManifest(opts.Sys.FS(), opts.Sys.PnpApi())
 		orchestrator.watchStatusReporter = tsc.CreateWatchStatusReporter(opts.Sys, opts.Command.Locale(), opts.Command.CompilerOptions, opts.Testing)
 		if t, ok := opts.Testing.(watchmanager.CommandLineTestingWithWatchBackend); ok {
 			wm.SetBackend(t.WatchBackend())
