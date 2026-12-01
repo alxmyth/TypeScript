@@ -1552,6 +1552,49 @@ func TestResolvePnpUsesNodeModulesOutsideProject(t *testing.T) {
 	}
 }
 
+// As in TypeScript 5.9 with Yarn, a type reference directive counts as a library file only by
+// its path, even when the PnP lookup found it, unlike an import.
+func TestResolvePnpTypeReferenceIsExternalOnlyByPath(t *testing.T) {
+	t.Parallel()
+
+	fs := vfstest.FromMap(map[string]string{
+		"/repo/.pnp.cjs": "",
+		"/repo/.pnp.data.json": `{
+			"dependencyTreeRoots": [{"name": "app", "reference": "workspace:."}],
+			"enableTopLevelFallback": false,
+			"fallbackPool": [],
+			"fallbackExclusionList": [],
+			"packageRegistryData": [
+				["app", [["workspace:.", {"packageLocation": "./", "packageDependencies": [["lib", "workspace:lib"]], "linkType": "SOFT"}]]],
+				["lib", [["workspace:lib", {"packageLocation": "./lib/", "packageDependencies": [], "linkType": "SOFT"}]]]
+			]
+		}`,
+		"/repo/lib/package.json": `{"name":"lib","types":"index.d.ts"}`,
+		"/repo/lib/index.d.ts":   "export {};",
+		"/repo/src/file.ts":      "",
+	}, tspath.CaseSensitive)
+	pnpApi := pnp.InitPnpApi(fs, "/repo")
+	if pnpApi == nil {
+		t.Fatal("failed to initialize PnP API")
+	}
+	resolver := NewResolver(ResolverOptions{
+		Host: &resolutionTestInputs{fs: fs, cwd: "/repo", pnpApi: pnpApi},
+		CompilerOptions: &core.CompilerOptions{
+			ModuleResolution: core.ModuleResolutionKindBundler,
+			Module:           core.ModuleKindESNext,
+			Target:           core.ScriptTargetESNext,
+		},
+	})
+
+	module, _, _ := resolver.ResolveModuleName("lib", "/repo/src/file.ts", core.ModuleKindESNext, nil)
+	assert.Equal(t, module.ResolvedFileName, tspath.RootedFilePath("/repo/lib/index.d.ts"))
+	assert.Assert(t, module.IsExternalLibraryImport, "an import that the PnP lookup found is a library file")
+
+	typeReference, _ := resolver.ResolveTypeReferenceDirective("lib", "/repo/src/file.ts", core.ModuleKindESNext, nil)
+	assert.Equal(t, typeReference.ResolvedFileName, tspath.RootedFilePath("/repo/lib/index.d.ts"))
+	assert.Assert(t, !typeReference.IsExternalLibraryImport, "a type reference outside node_modules is not a library file")
+}
+
 // blockingFS wraps a vfs.FS and forces FileExists calls for `targetPath` to
 // block on `gate` until released. Each caller sends on `arrived` when it
 // reaches the gate. This is used to deterministically reproduce the

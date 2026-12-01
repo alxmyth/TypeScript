@@ -25,6 +25,9 @@ type resolved struct {
 	originalPath                 tspath.RootedFilePath
 	resolvedUsingTsExtension     bool
 	resolvedUsingExtraExtensions bool
+	// fromPnpLookup is set for files that Yarn PnP found as a package, the counterpart of a
+	// node_modules lookup. Their paths need not contain a node_modules folder.
+	fromPnpLookup bool
 }
 
 func (r *resolved) shouldContinueSearching() bool {
@@ -1305,7 +1308,11 @@ func (r *resolutionState) loadModuleFromPnpResolution(ext extensions, moduleName
 		return nil
 	}
 	packageDirectoryPath := tspath.RootedDirectoryPathFromAbsolute(packageDirectory)
-	return r.loadModuleFromSpecificNodeModulesDirectoryImpl(ext, resolutionCandidateFromDirectoryPath(packageDirectoryPath, rest), rest, packageDirectoryPath)
+	result := r.loadModuleFromSpecificNodeModulesDirectoryImpl(ext, resolutionCandidateFromDirectoryPath(packageDirectoryPath, rest), rest, packageDirectoryPath)
+	if result.isResolved() {
+		result.fromPnpLookup = true
+	}
+	return result
 }
 
 func (r *resolutionState) loadModuleFromSpecificNodeModulesDirectory(ext extensions, moduleName string, nodeModulesDirectory tspath.RootedDirectoryPath) *resolved {
@@ -1463,7 +1470,8 @@ func (r *resolutionState) createResolvedTypeReferenceDirective(resolved *resolve
 		resolvedTypeReferenceDirective.ResolvedFileName = resolved.path
 		resolvedTypeReferenceDirective.Primary = primary
 		resolvedTypeReferenceDirective.PackageId = resolved.packageId
-		resolvedTypeReferenceDirective.IsExternalLibraryImport = r.isExternalLibraryImport(resolved)
+		// As in TypeScript 5.9 with Yarn, a type reference counts as a library only by its path.
+		resolvedTypeReferenceDirective.IsExternalLibraryImport = resolved.path.ContainsLowercaseDirectorySequence("/node_modules/")
 
 		if r.compilerOptions.PreserveSymlinks != core.TSTrue {
 			originalPath, resolvedFileName := r.getOriginalAndResolvedFileName(resolved.path)
@@ -2228,14 +2236,12 @@ func (r *resolutionState) conditionMatches(condition string) bool {
 	return IsApplicableVersionedTypesKey(condition)
 }
 
+// isExternalLibraryImport reports whether a module resolution found a library file: one that
+// PnP found as a package, or one in a node_modules folder whichever way it was reached. Files
+// of a dependency that a relative import or a `paths` mapping reaches outside node_modules
+// are program files, as they are for node_modules linkers.
 func (r *resolutionState) isExternalLibraryImport(resolved *resolved) bool {
-	if resolved == nil {
-		return false
-	}
-	if resolved.path.ContainsLowercaseDirectorySequence("/node_modules/") {
-		return true
-	}
-	return r.resolver.pnpApi != nil && r.resolver.pnpApi.IsInPnpModule(resolved.path.AsString(), r.containingDirectory.AsString())
+	return resolved != nil && (resolved.fromPnpLookup || resolved.path.ContainsLowercaseDirectorySequence("/node_modules/"))
 }
 
 func (r *resolutionState) getTraceFunc() func(m *diagnostics.Message, args ...any) {
