@@ -9,13 +9,8 @@ export {};
 {"extends": "./base.json"}
 
 tsc --noEmit
-ExitStatus:: DiagnosticsPresent_OutputsGenerated
+ExitStatus:: Success
 Output::
-[91merror[0m[90m TS5102: [0mOption 'baseUrl' has been removed. Please remove it from your configuration.
-  Use '"paths": {"*": ["./*"]}' instead.
-
-Found 1 error.
-
 //// [/home/src/tslibs/TS/Lib/lib.es6.d.ts] *Lib*
 /// <reference no-default-lib="true"/>
 interface Boolean {}

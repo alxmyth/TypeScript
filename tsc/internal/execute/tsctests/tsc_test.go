@@ -381,6 +381,27 @@ func TestTscCommandline(t *testing.T) {
 	}
 }
 
+// TestTscTS5Compat covers the TS 5 behaviour kept for tsconfig settings that TS 7 removed or
+// redefined, so that tsconfigs shared with projects still on TS 5 load and check the same.
+func TestTscTS5Compat(t *testing.T) {
+	t.Parallel()
+	testCases := []*tscInput{
+		{
+			subScenario: "baseUrl anchors paths declared in an extended config",
+			files: FileMap{
+				"/home/src/workspaces/project/tsconfig.json":     `{"extends": "./configs/base.json"}`,
+				"/home/src/workspaces/project/configs/base.json": `{"compilerOptions": {"target": "es2015", "baseUrl": "..", "paths": {"@lib/*": ["lib/*"]}}}`,
+				"/home/src/workspaces/project/index.ts":          `import { fromLib } from "@lib/value"; export const value: number = fromLib;`,
+				"/home/src/workspaces/project/lib/value.ts":      "export const fromLib = 1;",
+			},
+			commandLineArgs: []string{"--noEmit"},
+		},
+	}
+	for _, testCase := range testCases {
+		testCase.run(t, "ts5Compat")
+	}
+}
+
 func TestTscMissingFiles(t *testing.T) {
 	t.Parallel()
 	testCases := []*tscInput{
