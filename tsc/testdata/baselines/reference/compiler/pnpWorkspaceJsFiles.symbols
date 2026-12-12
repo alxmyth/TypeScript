@@ -16,3 +16,19 @@ export const values = [virtualValue, relativeValue, mappedValue];
 >relativeValue : Symbol(relativeValue, Decl(index.ts, 1, 8))
 >mappedValue : Symbol(mappedValue, Decl(index.ts, 2, 8))
 
+=== /packages/workspace-dep/relative.js ===
+export const relativeValue = 1;
+>relativeValue : Symbol(relativeValue, Decl(relative.js, 0, 12))
+
+/** @type {string} */
+const relativeError = 0;
+>relativeError : Symbol(relativeError, Decl(relative.js, 2, 5))
+
+=== /packages/workspace-dep/mapped.js ===
+export const mappedValue = 1;
+>mappedValue : Symbol(mappedValue, Decl(mapped.js, 0, 12))
+
+/** @type {string} */
+const mappedError = 0;
+>mappedError : Symbol(mappedError, Decl(mapped.js, 2, 5))
+
