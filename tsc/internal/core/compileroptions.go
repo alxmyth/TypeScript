@@ -206,6 +206,10 @@ func (options *CompilerOptions) GetPathsBasePath(currentDirectory tspath.RootedD
 	if options.Paths.Size() == 0 {
 		return ""
 	}
+	// As in TS 5, an explicit baseUrl, not the declaring tsconfig, anchors `paths`.
+	if options.BaseUrl != "" {
+		return options.BaseUrl
+	}
 	if options.PathsBasePath != "" {
 		return options.PathsBasePath
 	}

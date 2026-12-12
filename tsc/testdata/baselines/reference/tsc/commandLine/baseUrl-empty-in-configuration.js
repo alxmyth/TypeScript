@@ -7,17 +7,8 @@ export {};
 {"compilerOptions": {"target": "es2015", "baseUrl": ""}}
 
 tsc --noEmit
-ExitStatus:: DiagnosticsPresent_OutputsGenerated
+ExitStatus:: Success
 Output::
-[96mtsconfig.json[0m:[93m1[0m:[93m42[0m - [91merror[0m[90m TS5102: [0mOption 'baseUrl' has been removed. Please remove it from your configuration.
-  Use '"paths": {"*": ["./*"]}' instead.
-
-[7m1[0m {"compilerOptions": {"target": "es2015", "baseUrl": ""}}
-[7m [0m [91m                                         ~~~~~~~~~[0m
-
-
-Found 1 error in tsconfig.json[90m:1[0m
-
 //// [/home/src/tslibs/TS/Lib/lib.es6.d.ts] *Lib*
 /// <reference no-default-lib="true"/>
 interface Boolean {}
