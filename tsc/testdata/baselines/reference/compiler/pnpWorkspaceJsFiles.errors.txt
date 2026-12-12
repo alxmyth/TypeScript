@@ -1,0 +1,117 @@
+/src/index.ts(1,30): error TS7016: Could not find a declaration file for module 'virtual-dep'. '/.yarn/__virtual__/virtual-dep-virtual-0123456789/1/packages/virtual-dep/index.js' implicitly has an 'any' type.
+/src/index.ts(2,31): error TS7016: Could not find a declaration file for module '../packages/workspace-dep/relative.js'. '/packages/workspace-dep/relative.js' implicitly has an 'any' type.
+/src/index.ts(3,29): error TS7016: Could not find a declaration file for module '@mapped/mapped.js'. '/packages/workspace-dep/mapped.js' implicitly has an 'any' type.
+
+
+==== /tsconfig.json (0 errors) ====
+    {
+      "compilerOptions": {
+        "module": "esnext",
+        "moduleResolution": "bundler",
+        "allowJs": true,
+        "checkJs": true,
+        "maxNodeModuleJsDepth": 0,
+        "rootDir": ".",
+        "outDir": "./dist",
+        "paths": {
+          "@mapped/*": ["./packages/workspace-dep/*"]
+        }
+      },
+      "include": ["src/**/*"]
+    }
+    
+==== /src/index.ts (3 errors) ====
+    import { virtualValue } from "virtual-dep";
+                                 ~~~~~~~~~~~~~
+!!! error TS7016: Could not find a declaration file for module 'virtual-dep'. '/.yarn/__virtual__/virtual-dep-virtual-0123456789/1/packages/virtual-dep/index.js' implicitly has an 'any' type.
+    import { relativeValue } from "../packages/workspace-dep/relative.js";
+                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!!! error TS7016: Could not find a declaration file for module '../packages/workspace-dep/relative.js'. '/packages/workspace-dep/relative.js' implicitly has an 'any' type.
+    import { mappedValue } from "@mapped/mapped.js";
+                                ~~~~~~~~~~~~~~~~~~~
+!!! error TS7016: Could not find a declaration file for module '@mapped/mapped.js'. '/packages/workspace-dep/mapped.js' implicitly has an 'any' type.
+    
+    export const values = [virtualValue, relativeValue, mappedValue];
+    
+==== /.pnp.cjs (0 errors) ====
+    module.exports = {};
+    
+==== /.pnp.data.json (0 errors) ====
+    {
+      "dependencyTreeRoots": [
+        {
+          "name": "project",
+          "reference": "workspace:."
+        }
+      ],
+      "ignorePatternData": null,
+      "enableTopLevelFallback": false,
+      "fallbackPool": [],
+      "fallbackExclusionList": [],
+      "packageRegistryData": [
+        ["project", [
+          ["workspace:.", {
+            "packageLocation": "./",
+            "packageDependencies": [
+              ["virtual-dep", "virtual:0123456789abcdef#workspace:packages/virtual-dep"],
+              ["workspace-dep", "workspace:packages/workspace-dep"]
+            ]
+          }]
+        ]],
+        ["virtual-dep", [
+          ["virtual:0123456789abcdef#workspace:packages/virtual-dep", {
+            "packageLocation": "./.yarn/__virtual__/virtual-dep-virtual-0123456789/1/packages/virtual-dep/",
+            "packageDependencies": []
+          }],
+          ["workspace:packages/virtual-dep", {
+            "packageLocation": "./packages/virtual-dep/",
+            "packageDependencies": []
+          }]
+        ]],
+        ["workspace-dep", [
+          ["workspace:packages/workspace-dep", {
+            "packageLocation": "./packages/workspace-dep/",
+            "packageDependencies": []
+          }]
+        ]]
+      ]
+    }
+    
+==== /package.json (0 errors) ====
+    {
+      "name": "project",
+      "workspaces": [
+        "packages/*"
+      ],
+      "dependencies": {
+        "virtual-dep": "workspace:*",
+        "workspace-dep": "workspace:*"
+      }
+    }
+    
+==== /packages/virtual-dep/package.json (0 errors) ====
+    {
+      "name": "virtual-dep",
+      "main": "./index.js"
+    }
+    
+==== /packages/virtual-dep/index.js (0 errors) ====
+    export const virtualValue = 1;
+    /** @type {string} */
+    const virtualError = 0;
+    
+==== /packages/workspace-dep/package.json (0 errors) ====
+    {
+      "name": "workspace-dep"
+    }
+    
+==== /packages/workspace-dep/relative.js (0 errors) ====
+    export const relativeValue = 1;
+    /** @type {string} */
+    const relativeError = 0;
+    
+==== /packages/workspace-dep/mapped.js (0 errors) ====
+    export const mappedValue = 1;
+    /** @type {string} */
+    const mappedError = 0;
+    

@@ -1,0 +1,19 @@
+//// [tests/cases/compiler/pnpWorkspaceJsFiles.ts] ////
+
+=== /src/index.ts ===
+import { virtualValue } from "virtual-dep";
+>virtualValue : any
+
+import { relativeValue } from "../packages/workspace-dep/relative.js";
+>relativeValue : any
+
+import { mappedValue } from "@mapped/mapped.js";
+>mappedValue : any
+
+export const values = [virtualValue, relativeValue, mappedValue];
+>values : any[]
+>[virtualValue, relativeValue, mappedValue] : any[]
+>virtualValue : any
+>relativeValue : any
+>mappedValue : any
+
