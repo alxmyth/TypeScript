@@ -19,7 +19,7 @@ function setupInstalledTypeScript(root: string, relDir: string): string {
     fs.mkdirSync(libDir, { recursive: true });
     fs.writeFileSync(
         path.join(root, relDir, "package.json"),
-        JSON.stringify({ name: "typescript", version: "7.1.0", type: "module", bin: { tsc: "./bin/tsc.js" } }),
+        JSON.stringify({ name: "typescript", version: "7.1.0", type: "module", bin: { "native-tsc": "./bin/tsc.js" } }),
     );
     const file = path.join(libDir, "getExePath.js");
     fs.copyFileSync(getExePathSource, file);
