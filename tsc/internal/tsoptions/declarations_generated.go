@@ -716,7 +716,7 @@ var optionsForCompiler = []*CommandLineOption{
 		Kind:                    CommandLineOptionTypeBoolean,
 		Category:                diagnostics.Modules,
 		Description:             diagnostics.Check_side_effect_imports,
-		DefaultValueDescription: true,
+		DefaultValueDescription: false,
 	},
 	{
 		Name:        "sourceRoot",
