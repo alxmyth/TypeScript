@@ -864,7 +864,7 @@ export const options: OptionsModel = {
                 affectsBuildInfo: true,
                 category: diagnostic("Modules"),
                 description: diagnostic("Check side effect imports."),
-                defaultValueDescription: true,
+                defaultValueDescription: false,
             },
         },
         {

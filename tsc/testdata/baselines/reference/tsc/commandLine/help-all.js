@@ -111,7 +111,7 @@ default: false
 [94m--noUncheckedSideEffectImports[39m
 Check side effect imports.
 type: boolean
-default: true
+default: false
 
 [94m--paths[39m
 Specify a set of entries that re-map imports to additional lookup locations.

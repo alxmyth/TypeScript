@@ -406,6 +406,14 @@ func TestTscTS5Compat(t *testing.T) {
 			commandLineArgs: []string{"--noEmit"},
 		},
 		{
+			subScenario: "side-effect imports are unchecked when noUncheckedSideEffectImports is unset",
+			files: FileMap{
+				"/home/src/workspaces/project/tsconfig.json": `{"compilerOptions": {"target": "es2015"}}`,
+				"/home/src/workspaces/project/index.ts":      `import "./missing.css"; export {};`,
+			},
+			commandLineArgs: []string{"--noEmit"},
+		},
+		{
 			subScenario: "moduleResolution node10 ignores package exports and JSON modules",
 			files: FileMap{
 				"/home/src/workspaces/project/tsconfig.json": `{"compilerOptions": {"target": "es2015", "module": "commonjs", "moduleResolution": "node10"}}`,
