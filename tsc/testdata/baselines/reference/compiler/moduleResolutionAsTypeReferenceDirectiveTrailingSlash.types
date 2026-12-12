@@ -11,6 +11,10 @@ export const values = [fromDirectory, fromFile];
 >fromDirectory : number
 >fromFile : any
 
+=== /types/lib.d.ts ===
+export declare const fromFile: number;
+>fromFile : number
+
 === /types/lib/index.d.ts ===
 export declare const fromDirectory: number;
 >fromDirectory : number

@@ -1,6 +1,10 @@
 //// [tests/cases/compiler/defaultTypesExcludeAmbientPackages.ts] ////
 
 === /main.ts ===
-
 __dirname;
+>__dirname : Symbol(__dirname, Decl(index.d.ts, 0, 13))
+
+=== /node_modules/@types/runtime/index.d.ts ===
+declare const __dirname: string;
+>__dirname : Symbol(__dirname, Decl(index.d.ts, 0, 13))
 

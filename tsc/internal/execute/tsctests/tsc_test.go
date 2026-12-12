@@ -397,6 +397,15 @@ func TestTscTS5Compat(t *testing.T) {
 			commandLineArgs: []string{"--noEmit"},
 		},
 		{
+			subScenario: "unset types includes every package in the type roots",
+			files: FileMap{
+				"/home/src/workspaces/project/tsconfig.json":                          `{"compilerOptions": {"target": "es2015"}}`,
+				"/home/src/workspaces/project/index.ts":                               "export const value: number = fromTypesPackage;",
+				"/home/src/workspaces/project/node_modules/@types/globals/index.d.ts": "declare const fromTypesPackage: number;",
+			},
+			commandLineArgs: []string{"--noEmit"},
+		},
+		{
 			subScenario: "moduleResolution node10 ignores package exports and JSON modules",
 			files: FileMap{
 				"/home/src/workspaces/project/tsconfig.json": `{"compilerOptions": {"target": "es2015", "module": "commonjs", "moduleResolution": "node10"}}`,

@@ -173,9 +173,10 @@ func (options *CompilerOptions) GetNodeModulesTypeRoots(baseDir tspath.RootedDir
 	return typeRoots, false
 }
 
-// UsesWildcardTypes returns true if this option's types array includes "*"
+// UsesWildcardTypes returns true if this option's types array includes "*", or, as in TS 5, is
+// unset, so that tsconfigs shared with projects still on TS 5 include the same type packages.
 func (options *CompilerOptions) UsesWildcardTypes() bool {
-	return slices.Contains(options.Types, "*")
+	return options.Types == nil || slices.Contains(options.Types, "*")
 }
 
 func (options *CompilerOptions) GetIsolatedModules() bool {
