@@ -16,6 +16,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/ls/lsconv"
 	"github.com/microsoft/TypeScript/tsc/internal/ls/lsutil"
 	"github.com/microsoft/TypeScript/tsc/internal/lsp/lsproto"
+	"github.com/microsoft/TypeScript/tsc/internal/pnp"
 	"github.com/microsoft/TypeScript/tsc/internal/scanner"
 	"github.com/microsoft/TypeScript/tsc/internal/sourcemap"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
@@ -198,6 +199,10 @@ func (fuzzProjectID) String() string { return "fuzz" }
 type fuzzLSHost struct {
 	program    *compiler.Program
 	converters *lsconv.Converters
+}
+
+func (h *fuzzLSHost) PnpApi() *pnp.PnpApi {
+	return h.program.Host().PnpApi()
 }
 
 func (h *fuzzLSHost) CaseSensitivity() tspath.CaseSensitivity {
