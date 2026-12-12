@@ -4884,6 +4884,44 @@ let value: ReferencedType;`,
 			commandLineArgs: []string{"--p", "app", "--pretty", "false"},
 		},
 		{
+			// lib's options don't make import syntax affect resolution, so TS1479 must
+			// take the target's format from its package.json scope, as TS 5 does.
+			subScenario: "require of ESM from referenced project uses target file format",
+			files: FileMap{
+				"/home/src/workspaces/project/lib/package.json": `{ "name": "lib", "type": "module" }`,
+				"/home/src/workspaces/project/lib/tsconfig.json": stringtestutil.Dedent(`
+				{
+					"compilerOptions": {
+						"composite": true,
+						"module": "esnext",
+						"moduleResolution": "bundler",
+						"resolvePackageJsonExports": false,
+						"resolvePackageJsonImports": false,
+						"rootDir": "src",
+						"outDir": "dist"
+					},
+					"include": ["src"]
+				}`),
+				"/home/src/workspaces/project/lib/src/a.ts":     "export const a = 0;",
+				"/home/src/workspaces/project/lib/dist/a.d.ts":  "export declare const a = 0;",
+				"/home/src/workspaces/project/app/package.json": `{ "name": "app", "type": "commonjs" }`,
+				"/home/src/workspaces/project/app/tsconfig.json": stringtestutil.Dedent(`
+				{
+					"compilerOptions": {
+						"module": "node16",
+						"rootDir": "src",
+						"outDir": "dist"
+					},
+					"include": ["src"],
+					"references": [
+						{ "path": "../lib" }
+					]
+				}`),
+				"/home/src/workspaces/project/app/src/index.ts": `import { a } from "../../lib/src/a.js"; // Error TS1479`,
+			},
+			commandLineArgs: []string{"--p", "app", "--pretty", "false"},
+		},
+		{
 			subScenario: "referencing ambient const enum from referenced project with preserveConstEnums",
 			files: FileMap{
 				"/home/src/workspaces/solution/utils/index.ts":   "export const enum E { A = 1 }",

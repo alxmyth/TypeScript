@@ -15751,7 +15751,7 @@ func (c *Checker) resolveExternalModule(
 					isSyncImport := c.program.GetDefaultResolutionModeForFile(importingSourceFile) == core.ModuleKindCommonJS && ast.FindAncestor(location, ast.IsImportCall) == nil ||
 						ast.FindAncestor(location, ast.IsImportEqualsDeclaration) != nil
 					overrideHost := ast.FindAncestor(location, ast.IsResolutionModeOverrideHost)
-					if isSyncImport && c.program.GetDefaultResolutionModeForFile(sourceFile) == core.ModuleKindESNext && !ast.HasResolutionModeOverride(overrideHost) {
+					if isSyncImport && c.program.GetSourceFileMetaData(sourceFile.PathKey()).ImpliedNodeFormat == core.ModuleKindESNext && !ast.HasResolutionModeOverride(overrideHost) {
 						if ast.FindAncestorKind(location, ast.KindImportEqualsDeclaration) != nil {
 							// ImportEquals in an ESM file resolving to another ESM file
 							c.error(errorNode, diagnostics.Module_0_cannot_be_imported_using_this_construct_The_specifier_only_resolves_to_an_ES_module_which_cannot_be_imported_with_require_Use_an_ECMAScript_import_instead, moduleReference)
