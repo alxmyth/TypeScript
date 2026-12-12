@@ -97,7 +97,7 @@ default: undefined
 
 [94m--moduleResolution[39m
 Specify how TypeScript looks up a file from a given module specifier.
-one of: node16, nodenext, bundler
+one of: node16, nodenext, bundler, node/node10
 default: `nodenext` if `module` is `nodenext`; `node16` if `module` is `node16` or `node18`; otherwise, `bundler`.
 
 [94m--moduleSuffixes[39m

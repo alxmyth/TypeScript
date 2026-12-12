@@ -396,6 +396,47 @@ func TestTscTS5Compat(t *testing.T) {
 			},
 			commandLineArgs: []string{"--noEmit"},
 		},
+		{
+			subScenario: "moduleResolution node10 ignores package exports and JSON modules",
+			files: FileMap{
+				"/home/src/workspaces/project/tsconfig.json": `{"compilerOptions": {"target": "es2015", "module": "commonjs", "moduleResolution": "node10"}}`,
+				"/home/src/workspaces/project/index.ts": stringtestutil.Dedent(`
+					import { fromMain } from "pkg";
+					import data = require("./data.json");
+					export const value: number = fromMain;
+					export { data };`),
+				"/home/src/workspaces/project/data.json": `{"a": 1}`,
+				"/home/src/workspaces/project/node_modules/pkg/package.json": stringtestutil.Dedent(`
+					{
+						"name": "pkg",
+						"version": "1.0.0",
+						"types": "main.d.ts",
+						"exports": { ".": { "types": "./exports.d.ts" } }
+					}`),
+				"/home/src/workspaces/project/node_modules/pkg/main.d.ts":    "export declare const fromMain: number;",
+				"/home/src/workspaces/project/node_modules/pkg/exports.d.ts": "export declare const fromExports: number;",
+			},
+			commandLineArgs: []string{"--noEmit"},
+		},
+		{
+			subScenario: "moduleResolution node10 with module nodenext resolves as nodenext",
+			files: FileMap{
+				"/home/src/workspaces/project/tsconfig.json": `{"compilerOptions": {"target": "es2022", "module": "nodenext", "moduleResolution": "node10"}}`,
+				"/home/src/workspaces/project/index.ts": stringtestutil.Dedent(`
+					import { fromExports } from "pkg";
+					export const value: number = fromExports;`),
+				"/home/src/workspaces/project/node_modules/pkg/package.json": stringtestutil.Dedent(`
+					{
+						"name": "pkg",
+						"version": "1.0.0",
+						"types": "main.d.ts",
+						"exports": { ".": { "types": "./exports.d.ts" } }
+					}`),
+				"/home/src/workspaces/project/node_modules/pkg/main.d.ts":    "export declare const fromMain: number;",
+				"/home/src/workspaces/project/node_modules/pkg/exports.d.ts": "export declare const fromExports: number;",
+			},
+			commandLineArgs: []string{"--noEmit"},
+		},
 	}
 	for _, testCase := range testCases {
 		testCase.run(t, "ts5Compat")

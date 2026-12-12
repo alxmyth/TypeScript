@@ -64,6 +64,15 @@ func (options *CompilerOptions) GetModuleResolutionKind() ModuleResolutionKind {
 	}
 }
 
+// ResolvesAsNode10 reports whether moduleResolution is node10 and TS 7 resolves it as bundler (see
+// GetModuleResolutionKind). Such configs keep node10's TS 5 defaults so that tsconfigs shared
+// with projects still on TS 5 behave the same: package.json "exports", "imports" and self-name
+// references and JSON modules stay off unless set. With module node16 or later, node10 is
+// resolved as that module's Node resolution, as it is without this option.
+func (options *CompilerOptions) ResolvesAsNode10() bool {
+	return options.ModuleResolution == ModuleResolutionKindNode10 && options.GetModuleResolutionKind() == ModuleResolutionKindBundler
+}
+
 func (options *CompilerOptions) GetEmitModuleDetectionKind() ModuleDetectionKind {
 	if options.ModuleDetection != ModuleDetectionKindNone {
 		return options.ModuleDetection
@@ -76,11 +85,17 @@ func (options *CompilerOptions) GetEmitModuleDetectionKind() ModuleDetectionKind
 }
 
 func (options *CompilerOptions) GetResolvePackageJsonExports() bool {
-	return options.ResolvePackageJsonExports.IsTrueOrUnknown()
+	if options.ResolvePackageJsonExports.IsUnknown() {
+		return !options.ResolvesAsNode10()
+	}
+	return options.ResolvePackageJsonExports.IsTrue()
 }
 
 func (options *CompilerOptions) GetResolvePackageJsonImports() bool {
-	return options.ResolvePackageJsonImports.IsTrueOrUnknown()
+	if options.ResolvePackageJsonImports.IsUnknown() {
+		return !options.ResolvesAsNode10()
+	}
+	return options.ResolvePackageJsonImports.IsTrue()
 }
 
 func (options *CompilerOptions) GetAllowImportingTsExtensions() bool {
@@ -100,7 +115,7 @@ func (options *CompilerOptions) GetResolveJsonModule() bool {
 	case ModuleKindNode20, ModuleKindNodeNext:
 		return true
 	}
-	return options.GetModuleResolutionKind() == ModuleResolutionKindBundler
+	return !options.ResolvesAsNode10() && options.GetModuleResolutionKind() == ModuleResolutionKindBundler
 }
 
 func (options *CompilerOptions) ShouldPreserveConstEnums() bool {
