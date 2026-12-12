@@ -5,15 +5,35 @@ import { virtualValue } from "virtual-dep";
 >virtualValue : any
 
 import { relativeValue } from "../packages/workspace-dep/relative.js";
->relativeValue : any
+>relativeValue : 1
 
 import { mappedValue } from "@mapped/mapped.js";
->mappedValue : any
+>mappedValue : 1
 
 export const values = [virtualValue, relativeValue, mappedValue];
 >values : any[]
 >[virtualValue, relativeValue, mappedValue] : any[]
 >virtualValue : any
->relativeValue : any
->mappedValue : any
+>relativeValue : 1
+>mappedValue : 1
+
+=== /packages/workspace-dep/relative.js ===
+export const relativeValue = 1;
+>relativeValue : 1
+>1 : 1
+
+/** @type {string} */
+const relativeError = 0;
+>relativeError : string
+>0 : 0
+
+=== /packages/workspace-dep/mapped.js ===
+export const mappedValue = 1;
+>mappedValue : 1
+>1 : 1
+
+/** @type {string} */
+const mappedError = 0;
+>mappedError : string
+>0 : 0
 

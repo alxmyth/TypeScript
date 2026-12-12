@@ -806,7 +806,7 @@ func (r *resolutionState) resolveNodeLike() *ResolvedModule {
 
 func (r *resolutionState) resolveNodeLikeWorker() *ResolvedModule {
 	if resolved := r.tryLoadModuleUsingOptionalResolutionSettings(); !resolved.shouldContinueSearching() {
-		return r.createResolvedModuleHandlingSymlink(resolved)
+		return r.createResolvedModuleHandlingSymlinkWorker(resolved, isInNodeModules(resolved))
 	}
 
 	if !tspath.IsExternalModuleNameRelative(r.name) {
@@ -842,7 +842,7 @@ func (r *resolutionState) resolveNodeLikeWorker() *ResolvedModule {
 		resolved := r.nodeLoadModuleByRelativeName(r.extensions, candidate, true)
 		return r.createResolvedModule(
 			resolved,
-			r.isExternalLibraryImport(resolved),
+			isInNodeModules(resolved),
 		)
 	}
 	return r.createResolvedModule(nil, false)
@@ -1451,7 +1451,10 @@ func (r *resolutionState) loadModuleFromSpecificNodeModulesDirectoryImpl(ext ext
 }
 
 func (r *resolutionState) createResolvedModuleHandlingSymlink(resolved *resolved) *ResolvedModule {
-	isExternalLibraryImport := r.isExternalLibraryImport(resolved)
+	return r.createResolvedModuleHandlingSymlinkWorker(resolved, r.isExternalLibraryImport(resolved))
+}
+
+func (r *resolutionState) createResolvedModuleHandlingSymlinkWorker(resolved *resolved, isExternalLibraryImport bool) *ResolvedModule {
 	if isExternalLibraryImport && resolved.originalPath == "" && r.shouldResolveSymlink(resolved.path) {
 		originalPath, resolvedFileName := r.getOriginalAndResolvedFileName(resolved.path)
 		if originalPath != "" {
@@ -2347,10 +2350,16 @@ func (r *resolutionState) isExternalLibraryImport(resolved *resolved) bool {
 	if resolved == nil {
 		return false
 	}
-	if resolved.path.ContainsLowercaseDirectorySequence("/node_modules/") {
+	if isInNodeModules(resolved) {
 		return true
 	}
 	return r.resolver.pnpApi != nil && r.resolver.pnpApi.IsInPnpModule(resolved.path.AsString(), r.containingDirectory.AsString())
+}
+
+// As in TS 5, relative and paths/rootDirs results are external only under node_modules;
+// the PnP dependency check in isExternalLibraryImport is only for package-name lookups.
+func isInNodeModules(resolved *resolved) bool {
+	return resolved != nil && resolved.path.ContainsLowercaseDirectorySequence("/node_modules/")
 }
 
 func (r *resolutionState) getTraceFunc() func(m *diagnostics.Message, args ...any) {
