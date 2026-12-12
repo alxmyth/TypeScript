@@ -10,6 +10,10 @@ export const values = [fromDirectory, fromFile];
 >fromDirectory : Symbol(fromDirectory, Decl(a.ts, 0, 8))
 >fromFile : Symbol(fromFile, Decl(a.ts, 0, 23))
 
+=== /types/lib.d.ts ===
+export declare const fromFile: number;
+>fromFile : Symbol(fromFile, Decl(lib.d.ts, --, --))
+
 === /types/lib/index.d.ts ===
 export declare const fromDirectory: number;
 >fromDirectory : Symbol(fromDirectory, Decl(index.d.ts, 0, 20))

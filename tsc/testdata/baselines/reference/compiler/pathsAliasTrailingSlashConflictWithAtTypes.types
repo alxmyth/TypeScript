@@ -31,3 +31,13 @@ export declare function useState<T>(initial: T): [T, (v: T) => void];
 >initial : T
 >v : T
 
+=== node_modules/@types/react/index.d.ts ===
+export declare function createElement(type: string): any;
+>createElement : (type: string) => any
+>type : string
+
+export declare function useState<T>(initial: T): [T, (v: T) => void];
+>useState : <T>(initial: T) => [T, (v: T) => void]
+>initial : T
+>v : T
+

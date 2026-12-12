@@ -2,9 +2,20 @@
 
 === /main.mts ===
 import { value } from "engine";
->value : any
+>value : number
 
 export { default as engine } from "engine";
->default : any
->engine : any
+>default : () => void
+>engine : () => void
+
+=== /node_modules/@types/runtime/index.d.ts ===
+declare module "engine" {
+>"engine" : typeof import("engine")
+
+    export const value: number;
+>value : number
+
+    export default function read(): void;
+>read : () => void
+}
 

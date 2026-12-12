@@ -1,0 +1,6 @@
+//// [tests/cases/compiler/pnpEmptyTypeRootsExcludesPnpTypes.ts] ////
+
+=== /index.ts ===
+export const value: number = fromPnpTypes; // Error
+>value : Symbol(value, Decl(index.ts, 0, 12))
+

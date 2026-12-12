@@ -2,5 +2,9 @@
 
 === /main.ts ===
 __dirname;
->__dirname : any
+>__dirname : string
+
+=== /node_modules/@types/runtime/index.d.ts ===
+declare const __dirname: string;
+>__dirname : string
 
