@@ -2152,9 +2152,7 @@ export const options: OptionsModel = {
                 { name: "node10", value: { go: "core.ModuleResolutionKindNode10" } },
             ],
             deprecatedKeys: [
-                "node",
                 "classic",
-                "node10",
             ],
         },
         module: {
