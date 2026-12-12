@@ -5494,7 +5494,9 @@ func (c *Checker) checkImportDeclaration(node *ast.ImportDeclarationNode) {
 				!hasTypeJsonImportAttribute(node) {
 				c.error(moduleSpecifier, diagnostics.Importing_a_JSON_file_into_an_ECMAScript_module_requires_a_type_Colon_json_import_attribute_when_module_is_set_to_0, c.moduleKind.String())
 			}
-		} else if c.compilerOptions.NoUncheckedSideEffectImports.IsTrueOrUnknown() && importClause == nil {
+		} else if c.compilerOptions.NoUncheckedSideEffectImports.IsTrue() && importClause == nil {
+			// noUncheckedSideEffectImports is off unless set, as in TS 5, so that tsconfigs shared with
+			// projects still on TS 5 check the same.
 			ignoreErrors := c.compilerOptions.NoCheck.IsTrue()
 			var errorMessage *diagnostics.Message
 			if !ignoreErrors {
