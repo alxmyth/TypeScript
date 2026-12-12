@@ -948,7 +948,9 @@ func (p *fileLoader) resolveImportsAndModuleAugmentations(ctx context.Context, t
 			isFromNodeModulesSearch := resolvedModule.IsExternalLibraryImport
 			// Don't treat redirected files as JS files.
 			isJsFile := !resolvedModule.ResolvedUsingExtraExtensions && !resolvedFileName.ExtensionIsOneOf(tspath.SupportedTSExtensionsWithJsonFlat) && p.projectReferences.getRedirectParsedCommandLineForResolution(ast.NewHasFileName(resolvedFileName, resolvedModule.ResolvedPath)) == nil
-			isJsFileFromNodeModules := isFromNodeModulesSearch && isJsFile && resolvedFileName.ContainsLowercaseDirectorySequence("/node_modules/")
+			// As in TS 5, a resolution without an original path counts as node_modules even when its path
+			// has no node_modules segment, as with PnP.
+			isJsFileFromNodeModules := isFromNodeModulesSearch && isJsFile && (resolvedModule.OriginalPath == "" || resolvedFileName.ContainsLowercaseDirectorySequence("/node_modules/"))
 
 			// add file to program only if:
 			// - resolution was successful
