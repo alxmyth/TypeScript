@@ -1,0 +1,15 @@
+//// [tests/cases/compiler/pnpExplicitTypeRootsExcludesPnpTypes.ts] ////
+
+=== /index.ts ===
+export const local: number = fromLocalTypes;
+>local : number
+>fromLocalTypes : number
+
+export const value: number = fromPnpTypes; // Error
+>value : number
+>fromPnpTypes : any
+
+=== /typings/local-globals/index.d.ts ===
+declare const fromLocalTypes: number;
+>fromLocalTypes : number
+

@@ -2559,17 +2559,14 @@ func ResolveConfig(moduleName string, containingFile tspath.RootedFilePath, fs v
 
 func GetAutomaticTypeDirectiveNames(options *core.CompilerOptions, baseDirectory tspath.RootedDirectoryPath, fs vfs.FS, pnpApi *pnp.PnpApi) []string {
 	if !options.UsesWildcardTypes() {
-		if options.Types != nil {
-			return options.Types
-		}
-		return []string{}
+		return options.Types
 	}
 
 	// Walk the primary type lookup locations
 	var wildcardMatches []string
-	typeRoots, _ := options.GetEffectiveTypeRoots(baseDirectory)
+	typeRoots, fromConfig := options.GetEffectiveTypeRoots(baseDirectory)
 	if pnpApi != nil {
-		typeRoots, _ = pnpApi.AppendPnpTypeRoots(typeRoots, baseDirectory, options, false)
+		typeRoots, _ = pnpApi.AppendPnpTypeRoots(typeRoots, baseDirectory, options, fromConfig)
 	}
 	for _, root := range typeRoots {
 		if fs.DirectoryExists(root) {
@@ -2594,10 +2591,16 @@ func GetAutomaticTypeDirectiveNames(options *core.CompilerOptions, baseDirectory
 		}
 	}
 
+	// An unset `types` is TS 5's wildcard (see UsesWildcardTypes).
+	types := options.Types
+	if types == nil {
+		types = []string{"*"}
+	}
+
 	// Order potentially matters in program construction, so substitute
 	// in the wildcard in the position it was specified in the types array
 	var result []string
-	for _, t := range options.Types {
+	for _, t := range types {
 		if t == "*" {
 			result = append(result, wildcardMatches...)
 		} else {

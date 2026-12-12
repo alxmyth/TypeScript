@@ -2,10 +2,14 @@
 
 === /main.ts ===
 ["workflow.yml"].includes("workflow.yml");
->["workflow.yml"].includes("workflow.yml") : any
->["workflow.yml"].includes : any
+>["workflow.yml"].includes("workflow.yml") : boolean
+>["workflow.yml"].includes : (searchElement: string, fromIndex?: number) => boolean
 >["workflow.yml"] : string[]
 >"workflow.yml" : "workflow.yml"
->includes : any
+>includes : (searchElement: string, fromIndex?: number) => boolean
 >"workflow.yml" : "workflow.yml"
+
+=== /node_modules/@types/runtime/index.d.ts ===
+
+/// <reference lib="es2018" />
 

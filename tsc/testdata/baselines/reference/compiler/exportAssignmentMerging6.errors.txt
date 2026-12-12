@@ -1,4 +1,4 @@
-a.js(5,1): error TS2591: Cannot find name 'module'. Do you need to install type definitions for node? Try `npm i --save-dev @types/node` and then add 'node' to the types field in your tsconfig.
+a.js(5,1): error TS2580: Cannot find name 'module'. Do you need to install type definitions for node? Try `npm i --save-dev @types/node`.
 b.js(2,14): error TS2339: Property 'a' does not exist on type 'typeof import("a")'.
 b.js(3,14): error TS2339: Property 'b' does not exist on type 'typeof import("a")'.
 
@@ -21,4 +21,4 @@ b.js(3,14): error TS2339: Property 'b' does not exist on type 'typeof import("a"
     export const x = 1; // Causes error
     module.exports = { a: 1, b: "hello" };
     ~~~~~~
-!!! error TS2591: Cannot find name 'module'. Do you need to install type definitions for node? Try `npm i --save-dev @types/node` and then add 'node' to the types field in your tsconfig.
+!!! error TS2580: Cannot find name 'module'. Do you need to install type definitions for node? Try `npm i --save-dev @types/node`.

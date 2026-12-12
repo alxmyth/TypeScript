@@ -1,0 +1,11 @@
+//// [tests/cases/compiler/pnpUnsetTypesIncludesPnpTypes.ts] ////
+
+=== /index.ts ===
+export const value: number = fromPnpTypes;
+>value : number
+>fromPnpTypes : number
+
+=== /.yarn/cache/@types-pnp-globals-npm-1.0.0-abcd1234/node_modules/@types/pnp-globals/index.d.ts ===
+declare const fromPnpTypes: number;
+>fromPnpTypes : number
+

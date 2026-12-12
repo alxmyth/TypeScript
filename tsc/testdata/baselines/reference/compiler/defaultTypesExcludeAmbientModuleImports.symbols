@@ -5,5 +5,17 @@ import { value } from "engine";
 >value : Symbol(value, Decl(main.mts, 0, 8))
 
 export { default as engine } from "engine";
+>default : Symbol(default, Decl(index.d.ts, 1, 31))
 >engine : Symbol(engine, Decl(main.mts, 1, 8))
+
+=== /node_modules/@types/runtime/index.d.ts ===
+declare module "engine" {
+>"engine" : Symbol("engine", Decl(index.d.ts, 0, 0))
+
+    export const value: number;
+>value : Symbol(value, Decl(index.d.ts, 1, 16))
+
+    export default function read(): void;
+>read : Symbol(read, Decl(index.d.ts, 1, 31))
+}
 

@@ -1,0 +1,71 @@
+/index.ts(2,30): error TS2304: Cannot find name 'fromPnpTypes'.
+
+
+==== /tsconfig.json (0 errors) ====
+    {
+      "exclude": [".pnp.cjs"],
+      "compilerOptions": {
+        "noEmit": true
+      }
+    }
+    
+==== /index.ts (1 errors) ====
+    export const local: number = fromLocalTypes;
+    export const value: number = fromPnpTypes; // Error
+                                 ~~~~~~~~~~~~
+!!! error TS2304: Cannot find name 'fromPnpTypes'.
+    
+==== /typings/local-globals/index.d.ts (0 errors) ====
+    declare const fromLocalTypes: number;
+    
+==== /.pnp.cjs (0 errors) ====
+    module.exports = {};
+    
+==== /.pnp.data.json (0 errors) ====
+    {
+      "dependencyTreeRoots": [
+        {
+          "name": "project",
+          "reference": "workspace:."
+        }
+      ],
+      "ignorePatternData": null,
+      "enableTopLevelFallback": false,
+      "fallbackPool": [],
+      "fallbackExclusionList": [],
+      "packageRegistryData": [
+        ["project", [
+          ["workspace:.", {
+            "packageLocation": "./",
+            "packageDependencies": [
+              ["@types/pnp-globals", "npm:1.0.0"]
+            ]
+          }]
+        ]],
+        ["@types/pnp-globals", [
+          ["npm:1.0.0", {
+            "packageLocation": "./.yarn/cache/@types-pnp-globals-npm-1.0.0-abcd1234/node_modules/@types/pnp-globals/",
+            "packageDependencies": []
+          }]
+        ]]
+      ]
+    }
+    
+==== /package.json (0 errors) ====
+    {
+      "name": "project",
+      "devDependencies": {
+        "@types/pnp-globals": "1.0.0"
+      }
+    }
+    
+==== /.yarn/cache/@types-pnp-globals-npm-1.0.0-abcd1234/node_modules/@types/pnp-globals/package.json (0 errors) ====
+    {
+      "name": "@types/pnp-globals",
+      "version": "1.0.0",
+      "types": "index.d.ts"
+    }
+    
+==== /.yarn/cache/@types-pnp-globals-npm-1.0.0-abcd1234/node_modules/@types/pnp-globals/index.d.ts (0 errors) ====
+    declare const fromPnpTypes: number;
+    
