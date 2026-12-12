@@ -13,8 +13,8 @@ export default function getExePath({ fs, module, path, url }) {
     const pkgName = pkg.name;
     const [scope, baseName] = pkgName.startsWith("@") ? pkgName.split("/") : ["@typescript", pkgName];
     const binNames = pkg.bin && typeof pkg.bin === "object" ? Object.keys(pkg.bin) : [];
-    if (binNames.length !== 1 || binNames[0] !== "tsc") {
-        throw new Error(`Expected ${pkgName} to declare exactly one bin entry named tsc.`);
+    if (binNames.length !== 1 || binNames[0] !== "native-tsc") {
+        throw new Error(`Expected ${pkgName} to declare exactly one bin entry named native-tsc.`);
     }
     let exeDir;
     let platformPackageName;
