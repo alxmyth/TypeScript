@@ -2402,6 +2402,9 @@ func getNodeResolutionFeatures(options *core.CompilerOptions) NodeResolutionFeat
 	case core.ModuleResolutionKindBundler:
 		features = NodeResolutionFeaturesBundlerDefault
 	}
+	if options.ResolvesAsNode10() {
+		features = NodeResolutionFeaturesNone
+	}
 	if options.ResolvePackageJsonExports == core.TSTrue {
 		features |= NodeResolutionFeaturesExports
 	} else if options.ResolvePackageJsonExports == core.TSFalse {

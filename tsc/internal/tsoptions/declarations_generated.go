@@ -1369,7 +1369,7 @@ var commandLineOptionEnumMap = map[string]*collections.OrderedMap[string, any]{
 }
 
 var commandLineOptionDeprecated = map[string]*collections.Set[string]{
-	"moduleResolution": collections.NewSetFromItems("node", "classic", "node10"),
+	"moduleResolution": collections.NewSetFromItems("classic"),
 	"module":           collections.NewSetFromItems("none", "amd", "system", "umd"),
 	"target":           collections.NewSetFromItems("es5"),
 }

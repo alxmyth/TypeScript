@@ -63,7 +63,9 @@ Output::
         "target": "es2017",
         "baseUrl": "./",
         "esModuleInterop": true,
-        "useDefineForClassFields": false
+        "useDefineForClassFields": false,
+        "resolvePackageJsonExports": false,
+        "resolvePackageJsonImports": false
     },
     "files": [
         "./src/index.ts"

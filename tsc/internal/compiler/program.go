@@ -1173,7 +1173,8 @@ func (p *Program) verifyCompilerOptions() {
 
 	// baseUrl is accepted only to anchor `paths` (see GetPathsBasePath) and to relax the
 	// non-relative paths check, so that tsconfigs shared with projects still on TS 5 load.
-	// Bare specifiers are not resolved through it.
+	// Bare specifiers are not resolved through it. moduleResolution node10 is accepted with its
+	// TS 5 defaults: see ResolvesAsNode10.
 
 	if options.OutFile != "" {
 		createRemovedOptionDiagnostic("outFile", "", "")
@@ -1207,10 +1208,6 @@ func (p *Program) verifyCompilerOptions() {
 
 	if options.AllowSyntheticDefaultImports.IsFalse() {
 		createRemovedOptionDiagnostic("allowSyntheticDefaultImports", "false", "")
-	}
-
-	if options.ModuleResolution == core.ModuleResolutionKindNode10 {
-		createRemovedOptionDiagnostic("moduleResolution", "node10", "")
 	}
 
 	if !options.DownlevelIteration.IsUnknown() {
