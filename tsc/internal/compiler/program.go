@@ -17,7 +17,6 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/contentmapper"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/diagnostics"
-	"github.com/microsoft/TypeScript/tsc/internal/json"
 	"github.com/microsoft/TypeScript/tsc/internal/locale"
 	"github.com/microsoft/TypeScript/tsc/internal/module"
 	"github.com/microsoft/TypeScript/tsc/internal/modulespecifiers"
@@ -1176,19 +1175,9 @@ func (p *Program) verifyCompilerOptions() {
 
 	// Removed in TS7
 
-	if options.BaseUrl != "" {
-		// BaseUrl will have been turned absolute by this point.
-		var useInstead string
-		if configFilePath() != "" {
-			relative := tspath.GetRelativePathFromFile(configFilePath().AsString(), options.BaseUrl.AsString(), p.caseSensitivity)
-			if !(strings.HasPrefix(relative, "./") || strings.HasPrefix(relative, "../")) {
-				relative = "./" + relative
-			}
-			suggestion := tspath.CombinePaths(relative, "*")
-			useInstead = fmt.Sprintf(`"paths": {"*": [%s]}`, core.Must(json.Marshal(suggestion)))
-		}
-		createRemovedOptionDiagnostic("baseUrl", "", useInstead)
-	}
+	// baseUrl is accepted only to anchor `paths` (see GetPathsBasePath) and to relax the
+	// non-relative paths check, so that tsconfigs shared with projects still on TS 5 load.
+	// Bare specifiers are not resolved through it.
 
 	if options.OutFile != "" {
 		createRemovedOptionDiagnostic("outFile", "", "")
@@ -1352,7 +1341,7 @@ func (p *Program) verifyCompilerOptions() {
 			if !hasZeroOrOneAsteriskCharacter(subst) {
 				createDiagnosticForOptionPathKeyValue(key, i, diagnostics.Substitution_0_in_pattern_1_can_have_at_most_one_Asterisk_character, subst, key)
 			}
-			if !tspath.PathIsRelative(subst) && !tspath.PathIsAbsolute(subst) {
+			if options.BaseUrl == "" && !tspath.PathIsRelative(subst) && !tspath.PathIsAbsolute(subst) {
 				createDiagnosticForOptionPathKeyValue(key, i, diagnostics.Non_relative_paths_are_not_allowed_Did_you_forget_a_leading_Slash)
 			} else if nativepath.IsNetworkPath(tspath.GetNormalizedAbsolutePath(subst, options.GetPathsBasePath(p.GetCurrentDirectory()))) {
 				createDiagnosticForOptionPathKeyValue(key, i, diagnostics.Network_path_0_is_not_supported, subst)

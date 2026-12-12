@@ -396,7 +396,7 @@ func TestPushDiagnostics(t *testing.T) {
 	t.Run("publishes program diagnostics on initial program creation", func(t *testing.T) {
 		t.Parallel()
 		files := map[string]any{
-			"/src/tsconfig.json": `{"compilerOptions": {"baseUrl": "."}}`,
+			"/src/tsconfig.json": `{"compilerOptions": {"outFile": "out.js"}}`,
 			"/src/index.ts":      "export const x = 1;",
 		}
 		session, utils := projecttestutil.Setup(files)
@@ -455,7 +455,7 @@ func TestPushDiagnostics(t *testing.T) {
 	t.Run("clears diagnostics when project is removed", func(t *testing.T) {
 		t.Parallel()
 		files := map[string]any{
-			"/src/tsconfig.json":  `{"compilerOptions": {"baseUrl": "."}}`,
+			"/src/tsconfig.json":  `{"compilerOptions": {"outFile": "out.js"}}`,
 			"/src/index.ts":       "export const x = 1;",
 			"/src2/tsconfig.json": `{"compilerOptions": {}}`,
 			"/src2/index.ts":      "export const y = 2;",
@@ -494,7 +494,7 @@ func TestPushDiagnostics(t *testing.T) {
 	t.Run("updates diagnostics when program changes", func(t *testing.T) {
 		t.Parallel()
 		files := map[string]any{
-			"/src/tsconfig.json": `{"compilerOptions": {"baseUrl": "."}}`,
+			"/src/tsconfig.json": `{"compilerOptions": {"outFile": "out.js"}}`,
 			"/src/index.ts":      "export const x = 1;",
 		}
 		session, utils := projecttestutil.Setup(files)
@@ -505,7 +505,7 @@ func TestPushDiagnostics(t *testing.T) {
 
 		initialCallCount := len(utils.Client().PublishDiagnosticsCalls())
 
-		// Change the tsconfig to remove baseUrl
+		// Change the tsconfig to remove outFile
 		err = utils.FS().WriteFile("/src/tsconfig.json", `{"compilerOptions": {}}`)
 		assert.NilError(t, err)
 		session.DidChangeWatchedFiles(context.Background(), []*lsproto.FileEvent{{Uri: lsproto.DocumentUri("file:///src/tsconfig.json"), Type: lsproto.FileChangeTypeChanged}})
@@ -529,7 +529,7 @@ func TestPushDiagnostics(t *testing.T) {
 		}
 		assert.Assert(t, lastTsconfigCall != nil, "expected PublishDiagnostics call for tsconfig.json")
 		// After fixing the error, there should be no program diagnostics
-		assert.Equal(t, len(lastTsconfigCall.Params.Diagnostics), 0, "expected no diagnostics after removing baseUrl option")
+		assert.Equal(t, len(lastTsconfigCall.Params.Diagnostics), 0, "expected no diagnostics after removing outFile option")
 	})
 
 	t.Run("updates diagnostics when a config file changes on disk with no follow-up request", func(t *testing.T) {
@@ -775,7 +775,7 @@ export const value = wrap({ items: [] as Json[] });`
 	t.Run("cleans tsconfig diagnostics after TS files close and restores them after TS file is reopened", func(t *testing.T) {
 		t.Parallel()
 		files := map[string]any{
-			"/src/tsconfig.json": `{"compilerOptions": {"baseUrl": "."}}`,
+			"/src/tsconfig.json": `{"compilerOptions": {"outFile": "out.js"}}`,
 			"/src/index.ts":      "export const x = 1;",
 		}
 		session, utils := projecttestutil.Setup(files)
