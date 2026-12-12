@@ -90,6 +90,14 @@ import { mappedValue } from "@mapped/mapped.js";
 export const values = [virtualValue, relativeValue, mappedValue];
 
 
+//// [relative.js]
+export const relativeValue = 1;
+/** @type {string} */
+const relativeError = 0;
+//// [mapped.js]
+export const mappedValue = 1;
+/** @type {string} */
+const mappedError = 0;
 //// [index.js]
 import { virtualValue } from "virtual-dep";
 import { relativeValue } from "../packages/workspace-dep/relative.js";
