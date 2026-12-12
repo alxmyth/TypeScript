@@ -1,0 +1,18 @@
+//// [tests/cases/compiler/pnpWorkspaceJsFiles.ts] ////
+
+=== /src/index.ts ===
+import { virtualValue } from "virtual-dep";
+>virtualValue : Symbol(virtualValue, Decl(index.ts, 0, 8))
+
+import { relativeValue } from "../packages/workspace-dep/relative.js";
+>relativeValue : Symbol(relativeValue, Decl(index.ts, 1, 8))
+
+import { mappedValue } from "@mapped/mapped.js";
+>mappedValue : Symbol(mappedValue, Decl(index.ts, 2, 8))
+
+export const values = [virtualValue, relativeValue, mappedValue];
+>values : Symbol(values, Decl(index.ts, 4, 12))
+>virtualValue : Symbol(virtualValue, Decl(index.ts, 0, 8))
+>relativeValue : Symbol(relativeValue, Decl(index.ts, 1, 8))
+>mappedValue : Symbol(mappedValue, Decl(index.ts, 2, 8))
+
