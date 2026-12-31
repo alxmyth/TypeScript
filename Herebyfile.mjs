@@ -118,6 +118,7 @@ const { values: rawOptions } = parseArgs({
         typeScriptVersion: { type: "string" },
         prBuild: { type: "boolean" },
         platform: { type: "string" },
+        platformPackageBaseUrl: { type: "string" },
 
         race: { type: "boolean", default: parseEnvBoolean("RACE") },
         noembed: { type: "boolean", default: parseEnvBoolean("NOEMBED") },
@@ -172,6 +173,26 @@ if (prBuild) {
 }
 else if (typeof options.setPrerelease === "string" && options.setPrerelease.startsWith("pr.")) {
     throw new Error("pr.* prereleases are only published as PR builds; pass --prBuild");
+}
+
+// Builds shared outside the npm registry, such as on a GitHub release, pass the URL that will hold
+// the packed tarballs. A version number would send package managers to the registry for them.
+// Only the current platform can be listed this way: Yarn 4 fails to install a package that lists
+// several platforms by URL.
+const platformPackageBaseUrl = getPlatformPackageBaseUrl();
+
+function getPlatformPackageBaseUrl() {
+    const url = options.platformPackageBaseUrl;
+    if (url === undefined) {
+        return undefined;
+    }
+    if (typeof url !== "string" || !/^https:\/\/[^/?#]+[^?#]*$/.test(url)) {
+        throw new Error("platformPackageBaseUrl requires an https:// URL without a query or fragment");
+    }
+    if (options.forRelease || prBuild) {
+        throw new Error("platformPackageBaseUrl only supports builds of the current platform and cannot be combined with forRelease or prBuild");
+    }
+    return url.replace(/\/+$/, "");
 }
 
 const defaultGoBuildTags = [
@@ -2801,7 +2822,10 @@ async function buildMainTypeScriptPackage(platforms) {
     const mainPackage = {
         ...inputPackageJson,
         name: mainTypeScriptPackage.npmPackageName,
-        optionalDependencies: Object.fromEntries(platforms.map(p => [p.npmPackageName, getVersion()])),
+        optionalDependencies: Object.fromEntries(platforms.map(p => [
+            p.npmPackageName,
+            platformPackageBaseUrl ? `${platformPackageBaseUrl}/${path.basename(p.npmTarball)}` : getVersion(),
+        ])),
     };
 
     const mainPackageDir = mainTypeScriptPackage.npmDir;
